@@ -50,9 +50,9 @@ jobs:
           done
           cp .env.example .env
           sed -i 's/^DB_PASSWORD=$/DB_PASSWORD=ci/;s/^DB_ROOT_PASSWORD=$/DB_ROOT_PASSWORD=ci/;s/^REDIS_PASSWORD=$/REDIS_PASSWORD=ci/' .env
-          docker compose -f docker-compose.local.yml config -q && echo "ok docker-compose.local.yml"
+          docker compose -f docker-compose.local.yaml config -q && echo "ok docker-compose.local.yaml"
           rm .env
-          for f in docker-compose.yml coolify/*/docker-compose.yml coolify-template/*.yaml; do
+          for f in docker-compose.yaml coolify/*/docker-compose.yaml coolify-template/*.yaml; do
             python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" "$f" && echo "ok $f"
           done
 

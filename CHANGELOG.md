@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- All YAML files now use the `.yaml` extension: `docker-compose.yaml`, `docker-compose.local.yaml`, `coolify/*/docker-compose.yaml`, `compose/*/docker-compose.yaml` and the workflows. For an existing Coolify Git app, set **Docker Compose Location** to `/docker-compose.yaml`.
+
 ## 2026.11.26.1
 
 - The Docker stacks moved back from `FluxWP/FluxWP` (`docker/`) to this repository, with the realtime and wpapi stacks, the local compose file and every change since the move. Plugin and theme releases in the monorepo no longer redeploy Docker sites on Coolify. Images and tags (`ghcr.io/fluxwp/wordpress:*`) are unchanged. For an existing Coolify app: repository `FluxWP/docker-wordpress`, Base Directory `/`, Watch Paths empty.

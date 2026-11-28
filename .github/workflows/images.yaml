@@ -12,7 +12,7 @@ on:
       - 'config/**'
       - 'scripts/**'
       - 'tools/build.py'
-      - '.github/workflows/images.yml'
+      - '.github/workflows/images.yaml'
   schedule:
     - cron: '17 4 * * *'
   workflow_dispatch:

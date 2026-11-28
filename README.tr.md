@@ -16,25 +16,25 @@
 |---|---|---|---|---|
 | `mariadb` | Apache + mod_php | MariaDB 11.8 LTS | yok | Küçük siteler, Coolify'ın hazır şablonuna en yakın olan |
 | `mysql` | Apache + mod_php | MySQL 8.4 LTS | yok | MySQL bekleyen sunucu ve araçlar |
-| `mariadb-redis` (varsayılan) | Apache + mod_php | MariaDB 11.8 LTS | Redis 8.8 | WooCommerce, üyelik, yoğun yönetim paneli. Kökte de var: `docker-compose.yml` (Coolify) ve `docker-compose.local.yml` + `.env.example` (düz Docker) |
+| `mariadb-redis` (varsayılan) | Apache + mod_php | MariaDB 11.8 LTS | Redis 8.8 | WooCommerce, üyelik, yoğun yönetim paneli. Kökte de var: `docker-compose.yaml` (Coolify) ve `docker-compose.local.yaml` + `.env.example` (düz Docker) |
 | `nginx-fpm` | nginx 1.30 + PHP-FPM | MariaDB 11.8 LTS | Redis 8.8 | GB RAM başına en çok trafik |
 | `wpapi` | Apache + mod_php | MariaDB 11.8 LTS | Redis 8.8 | `mariadb-redis` + aynı compose'da WhatsApp API (flx-wpapi), WordPress'e hazır bağlı. Bkz. [WordPress + WhatsApp API](#wordpress--whatsapp-api) |
 
 Her yığının iki hali var:
 
-- `coolify/<yığın>/docker-compose.yml`: Coolify'a yapıştırılan kısa, tek dosya. Şifreleri Coolify üretir.
+- `coolify/<yığın>/docker-compose.yaml`: Coolify'a yapıştırılan kısa, tek dosya. Şifreleri Coolify üretir.
 - `compose/<yığın>/`: `.env.example` ile düz Docker Compose. Docker olan her sunucuda çalışır.
 
 ## Coolify
 
-**Git'ten (varsayılan yığın):** **Projects › Add Resource › Public Repository** › `https://github.com/FluxWP/docker-wordpress`, branch `main`, build pack **Docker Compose**, **Base Directory** `/`, **Docker Compose Location** `/docker-compose.yml`. Coolify `docker-compose.yml` dosyasını (MariaDB + Redis) okur ve alan adını kendisi üretir. Bu repo yalnız Docker yığını değişince değişir; FluxWP/FluxWP'deki eklenti ve tema release'leri siteyi yeniden deploy etmez. Daha sıkı istersen **Automatic Deployment**'ı kapat, Deploy'a kendin bas. Deploy.
+**Git'ten (varsayılan yığın):** **Projects › Add Resource › Public Repository** › `https://github.com/FluxWP/docker-wordpress`, branch `main`, build pack **Docker Compose**, **Base Directory** `/`, **Docker Compose Location** `/docker-compose.yaml`. Coolify `docker-compose.yaml` dosyasını (MariaDB + Redis) okur ve alan adını kendisi üretir. Bu repo yalnız Docker yığını değişince değişir; FluxWP/FluxWP'deki eklenti ve tema release'leri siteyi yeniden deploy etmez. Daha sıkı istersen **Automatic Deployment**'ı kapat, Deploy'a kendin bas. Deploy.
 
 > Bu yığınlar kısa süre `FluxWP/FluxWP` içinde `docker/` altındaydı; eklenti/tema güncellemeleri Docker sitelerini yeniden deploy etmesin diye buraya döndü. İmajlar (`ghcr.io/fluxwp/wordpress:*`) ve etiketleri değişmedi; monorepoya bağlı bir Coolify uygulamasında yalnız repo, Base Directory (`/`) ve Watch Paths (boşalt) değişir.
 
 **Başka bir yığın ya da Git'siz:**
 
 1. **Projects › Add Resource › Docker Compose Empty**.
-2. `coolify/<yığın>/docker-compose.yml` içeriğini yapıştır, **Save**.
+2. `coolify/<yığın>/docker-compose.yaml` içeriğini yapıştır, **Save**.
 3. Coolify `wordpress` servisine (`nginx-fpm`'de `nginx`) alan adı üretir; istersen kendi alan adını gir.
 4. **Deploy** et. Worker ilk açılışta WordPress'i kurar (`WP_AUTO_INSTALL` varsayılanı `true`). FluxWP Panel (flx-setup) kurulu gelir, ilk girişte kurulum sihirbazı açılır. `WP_ADMIN_PASSWORD` boşsa üretilen parola loga yazılmaz. Oku: `docker compose exec worker cat /run/flx-private/admin-password`. İlk girişten sonra parolayı değiştir, sonra dosyayı sil: `docker compose exec worker rm /run/flx-private/admin-password`.
 5. İsteğe bağlı, **Environment Variables** içinde:
@@ -52,7 +52,7 @@ git clone --depth 1 https://github.com/FluxWP/docker-wordpress.git fluxwp
 cd fluxwp
 cp .env.example .env
 # DB_PASSWORD, DB_ROOT_PASSWORD, REDIS_PASSWORD gir: openssl rand -base64 24
-docker compose -f docker-compose.local.yml up -d
+docker compose -f docker-compose.local.yaml up -d
 ```
 
 Başka bir yığın:
@@ -95,7 +95,7 @@ cp .env.example .env
 docker compose up -d
 ```
 
-Coolify: `coolify/wpapi/docker-compose.yml` içeriğini **Docker Compose Empty**'ye yapıştır. İmaj `ghcr.io/fluxwp/wordpress:wpapi-node22` (`FluxWP/whatsapp-api` `main`'den build edilir, her gün yenilenir). Baileys resmi olmayan WhatsApp Web protokolünü kullanır; kaybetmeyi göze alabileceğin bir numara kullan, toplu mesajdan kaçın.
+Coolify: `coolify/wpapi/docker-compose.yaml` içeriğini **Docker Compose Empty**'ye yapıştır. İmaj `ghcr.io/fluxwp/wordpress:wpapi-node22` (`FluxWP/whatsapp-api` `main`'den build edilir, her gün yenilenir). Baileys resmi olmayan WhatsApp Web protokolünü kullanır; kaybetmeyi göze alabileceğin bir numara kullan, toplu mesajdan kaçın.
 
 ## İmajlar
 
@@ -270,7 +270,7 @@ python3 tools/build.py --check  # CI'ın çalıştırdığı
 docker build -f images/wordpress/Dockerfile --build-arg BASE=wordpress:7.1-php8.4-apache -t ghcr.io/fluxwp/wordpress:7.1-php8.4-apache .
 ```
 
-Komutları repo kökünde çalıştır. Kaynakları düzenle, üretilen compose dosyalarını değil. CI (`.github/workflows/validate.yml`) PR'daki imajları build edip her yığını çalıştırır; `.github/workflows/images.yml` imaj, config ya da script'e dokunan her `main` push'unda ve her gün (upstream güvenlik yamaları için) `ghcr.io/fluxwp/wordpress` (amd64 + arm64) yayınlar.
+Komutları repo kökünde çalıştır. Kaynakları düzenle, üretilen compose dosyalarını değil. CI (`.github/workflows/validate.yaml`) PR'daki imajları build edip her yığını çalıştırır; `.github/workflows/images.yaml` imaj, config ya da script'e dokunan her `main` push'unda ve her gün (upstream güvenlik yamaları için) `ghcr.io/fluxwp/wordpress` (amd64 + arm64) yayınlar.
 
 ## Bakımcılar
 
