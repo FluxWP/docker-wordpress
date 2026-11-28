@@ -40,6 +40,11 @@ jobs:
           php tests/realtime.php
           docker stop ci-redis
 
+      - name: Flux Setup download script (release signature)
+        run: |
+          php -l scripts/setup-zip.php
+          php tests/setup-zip.php
+
       - name: Compose files are valid
         run: |
           for dir in compose/*/; do

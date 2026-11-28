@@ -38,7 +38,7 @@ For another stack from Git, set **Docker Compose Location** to `/coolify/<stack>
 1. **Projects › Add Resource › Docker Compose Empty**.
 2. Paste `coolify/<stack>/docker-compose.yaml` and **Save**.
 3. Coolify generates a domain for the `wordpress` service (`nginx` for `nginx-fpm`); put your own there if you like.
-4. **Deploy**. Open the domain: WordPress's own install screen asks for language, site name and admin (`WP_AUTO_INSTALL` defaults to false). Set `WP_AUTO_INSTALL=true` to have the worker install unattended instead. FluxWP Panel (flx-setup) comes installed, and its setup wizard opens when you first log in. If `WP_ADMIN_PASSWORD` is empty, the generated password is not written to the logs. Read it with `docker compose exec worker cat /run/flx-private/admin-password`. Change the password after the first login, then delete the file: `docker compose exec worker rm /run/flx-private/admin-password`.
+4. **Deploy**. Open the domain: WordPress's own install screen asks for language, site name and admin (`WP_AUTO_INSTALL` defaults to false). Finish that screen right after the first deploy: until it is completed, whoever opens the address first creates the admin account, and new domains are found by scanners within minutes (certificate logs). If the site cannot be set up right away, use `WP_AUTO_INSTALL=true`. Then the worker installs unattended and the install screen is closed. FluxWP Panel (flx-setup) comes installed, and its setup wizard opens when you first log in. If `WP_ADMIN_PASSWORD` is empty, the generated password is not written to the logs. Read it with `docker compose exec worker cat /run/flx-private/admin-password`. Change the password after the first login, then delete the file: `docker compose exec worker rm /run/flx-private/admin-password`.
 5. Optional, in **Environment Variables**:
    - `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL`: use this account instead of a generated password and `admin@<host>`.
    - `WP_AUTO_INSTALL=true`: the worker installs, and `/wp-admin/install.php` and `/wp-admin/setup-config.php` stay closed unless you also set `WP_INSTALL_TOKEN` (alphanumeric, for example `openssl rand -hex 24`). Open `/wp-admin/install.php?wp_install_token=...` once; the query string is stored in the web server access log, so prefer the `X-WP-Install-Token` header for anything but that first browser visit. Unset `WP_INSTALL_TOKEN` after the install is finished, because a token passed in the query string can end up in the Apache access log.
@@ -68,7 +68,7 @@ docker compose up -d
 
 The site listens on `http://localhost:8080` (`HTTP_PORT`). For production, put a reverse proxy with HTTPS in front (Caddy, Traefik, nginx). WordPress detects HTTPS from `X-Forwarded-Proto`, and the real visitor IP is read from `X-Forwarded-For` when the proxy is on a private network.
 
-`WP_AUTO_INSTALL` defaults to false (WordPress's own install screen). With `WP_AUTO_INSTALL=true` and `WP_URL` set, the first start installs WordPress. An empty `WP_ADMIN_PASSWORD` is saved only in `/run/flx-private/admin-password` (mode 0600, worker only):
+`WP_AUTO_INSTALL` defaults to false (WordPress's own install screen, open to whoever reaches the address first, so complete it right away). With `WP_AUTO_INSTALL=true` and `WP_URL` set, the first start installs WordPress. An empty `WP_ADMIN_PASSWORD` is saved only in `/run/flx-private/admin-password` (mode 0600, worker only):
 
 ```bash
 docker compose exec worker cat /run/flx-private/admin-password
@@ -126,7 +126,7 @@ To change a file without building your own image, mount yours over it, for examp
 | Healthcheck loads the home page every 2 s (PHP + DB on every probe) | Static file (Apache) or FPM ping through nginx every 15 s, with `start_period` |
 | `depends_on` without condition | Waits for a healthy database and Redis |
 | WP-Cron on page loads | `DISABLE_WP_CRON` + worker container runs due events every 60 s, so cron also runs on quiet sites |
-| Install screen open after deploy | Install screen closed. Automatic install by default. Generated admin password in a file only the worker can read |
+| Install screen open after deploy | Same by default (complete it right after the deploy). `WP_AUTO_INSTALL=true` installs unattended and closes the install screen; the generated admin password is in a file only the worker can read |
 | MariaDB defaults | utf8mb4, 256 MB buffer pool, `skip-name-resolve`, performance schema off (~100-400 MB RAM saved), `MARIADB_AUTO_UPGRADE` |
 | - | PHP 8.4.27+ (PHP2Shell, CVE-2026-109618/109619, fixed) and `session.upload_progress` off (its confirmed exploit path) |
 | - | `DISALLOW_FILE_EDIT`, `no-new-privileges`, no DB/Redis ports published, server tokens hidden, `wp-config.php`/`readme.html`/PHP in uploads blocked, real client IP behind the proxy |
@@ -150,13 +150,14 @@ All optional. In Coolify they are environment variables, with Compose they go in
 | `REDIS_MAXMEMORY` | `128mb` | Cache only, no persistence, LRU eviction |
 | `WP_URL`, `WP_TITLE`, `WP_ADMIN_USER`, `WP_ADMIN_PASSWORD`, `WP_ADMIN_EMAIL` | | Automatic install (Coolify fills the URL). Empty password is generated |
 | `WP_URL_SYNC` | `true` | The worker makes the database follow `WP_URL` when the domain changes (see [Changing the domain](#changing-the-domain)). `false` turns it off |
-| `WP_AUTO_INSTALL` | `false` | `true`: install on first start without `WP_ADMIN_EMAIL` (e-mail `admin@<host>`) and close the install screen. `false`: use WordPress's own install screen |
+| `WP_AUTO_INSTALL` | `false` | `true`: install on first start without `WP_ADMIN_EMAIL` (e-mail `admin@<host>`) and close the install screen. `false`: use WordPress's own install screen; it is open to anyone until you complete it |
 | `WP_INSTALL_TOKEN` | | Alphanumeric token (max 128) that opens `/wp-admin/install.php` and `/wp-admin/setup-config.php`. Only matters with `WP_AUTO_INSTALL=true`; empty keeps them closed then. Unset it after the install is finished, because a token passed in the query string can end up in the Apache access log |
 | `WP_LOCALE` | `en_US` | Language installed on first setup, e.g. `tr_TR` |
 | `WP_TIMEZONE` | `UTC` | Site timezone on first setup |
 | `FLUXWP_SETUP` | `true` | Installs FluxWP Panel (flx-setup) and opens its wizard on the first wp-admin visit; `false` leaves it out |
 | `FLUXWP_SETUP_URL` | | Custom zip; must be `https`. Default is `updater.fluxwp.com`, then the GitHub release |
 | `FLUXWP_SETUP_SHA256` | | Optional SHA-256 pin for the Flux Setup zip. Empty skips the pin |
+| `FLUXWP_SETUP_SIGNATURE` | | A zip from `updater.fluxwp.com` or `github.com/FluxWP` is installed only when its Ed25519 release signature verifies (same key as FluxWP Panel uses for updates). `off` skips the check, for emergencies only. A custom `FLUXWP_SETUP_URL` elsewhere is not checked; pin it with `FLUXWP_SETUP_SHA256` |
 | `WP_CRON_INTERVAL` | `60` | Periodic cron fallback after each pass |
 | `WP_BACKGROUND_POLL_INTERVAL` | `2` | Seconds between lightweight shared-file wake checks; no PHP boot while idle |
 | `WP_BACKGROUND_WORKERS_PER_PLUGIN` | `3` | Concurrent registered Flux background batches per plugin |
@@ -171,7 +172,7 @@ Anything else: `WORDPRESS_CONFIG_EXTRA` (PHP appended to `wp-config.php`; keep t
 `worker` runs `wordpress:cli` and does four things, all safe to repeat:
 
 1. Waits for the WordPress files and the database.
-2. On first start: installs WordPress when `WP_AUTO_INSTALL=true` (default false, WordPress's own install screen; set `WP_ADMIN_EMAIL` to choose the address, otherwise `admin@<host>`), the language, the Redis Object Cache plugin and its drop-in (Redis stacks), and FluxWP Panel (`FLUXWP_SETUP`, on by default). The zip is downloaded over HTTPS, size-capped, and installed only if it contains `flx-setup/flx-setup.php` and no escaping paths. It is active as soon as WordPress is installed, and the first wp-admin visit opens its setup wizard. Language and FluxWP Panel are done once, so later changes in wp-admin stay. A generated admin password is stored at `/run/flx-private/admin-password` (mode `0600`, only the worker can read it), not in the logs. Read it with `docker compose exec worker cat /run/flx-private/admin-password`. Change the password after the first login, then delete the file: `docker compose exec worker rm /run/flx-private/admin-password`.
+2. On first start: installs WordPress when `WP_AUTO_INSTALL=true` (default false, WordPress's own install screen; set `WP_ADMIN_EMAIL` to choose the address, otherwise `admin@<host>`), the language, the Redis Object Cache plugin and its drop-in (Redis stacks), and FluxWP Panel (`FLUXWP_SETUP`, on by default). The zip is downloaded over HTTPS, size-capped, and installed only if its FluxWP release signature verifies (official sources) and it contains `flx-setup/flx-setup.php` and no escaping paths. It is active as soon as WordPress is installed, and the first wp-admin visit opens its setup wizard. Language and FluxWP Panel are done once, so later changes in wp-admin stay. A generated admin password is stored at `/run/flx-private/admin-password` (mode `0600`, only the worker can read it), not in the logs. Read it with `docker compose exec worker cat /run/flx-private/admin-password`. Change the password after the first login, then delete the file: `docker compose exec worker rm /run/flx-private/admin-password`.
 3. Follows a domain change: when `WP_URL` (Coolify's domain) differs from the address stored in WordPress, it updates `home`/`siteurl` and replaces the old address in the database once. See [Changing the domain](#changing-the-domain).
 4. Runs due WP-Cron events on shared-volume wake signals (checked every 2 seconds by default), while retaining the `WP_CRON_INTERVAL` periodic fallback. Idle checks do not start PHP or WordPress.
 
