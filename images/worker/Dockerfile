@@ -26,6 +26,8 @@ COPY config/wordpress/flx-docker.php /usr/local/etc/flux/flx-docker.php
 COPY config/wordpress/flx-realtime.php /usr/local/etc/flux/flx-realtime.php
 COPY --chmod=755 scripts/worker.sh /usr/local/bin/flx-worker
 COPY scripts/setup-zip.php /usr/local/bin/flx-setup-zip.php
+# The Flux Setup release signature check needs sodium (and zip); fail the build if either is missing.
+RUN php -r 'exit(extension_loaded("sodium") && extension_loaded("zip") ? 0 : 1);'
 
 ENV WORDPRESS_CONFIG_EXTRA="if (is_file('/usr/local/etc/flux/wp-config-extra.php')) { require '/usr/local/etc/flux/wp-config-extra.php'; }" \
     WP_CRON_MODE=worker \

@@ -471,6 +471,7 @@ def worker_service(mode, v):
             "FLUXWP_SETUP=${FLUXWP_SETUP:-true}",
             "FLUXWP_SETUP_URL=${FLUXWP_SETUP_URL:-}",
             "FLUXWP_SETUP_SHA256=${FLUXWP_SETUP_SHA256:-}",
+            "FLUXWP_SETUP_SIGNATURE=${FLUXWP_SETUP_SIGNATURE:-}",
         ])
         + depends(v, [("wordpress", "service_started")])
         + "    security_opt:\n"
@@ -560,6 +561,8 @@ def env_example(name, v):
         "FLUXWP_SETUP_URL=",
         "# Optional SHA-256 pin for that zip. Empty skips the pin.",
         "FLUXWP_SETUP_SHA256=",
+        "# The release signature of an official Flux Setup zip is always checked. off skips it (emergency only).",
+        "FLUXWP_SETUP_SIGNATURE=",
         "",
         "# PHP",
         "PHP_MEMORY_LIMIT=256M",

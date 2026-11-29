@@ -85,6 +85,7 @@ services:
       - FLUXWP_SETUP=${FLUXWP_SETUP:-true}
       - FLUXWP_SETUP_URL=${FLUXWP_SETUP_URL:-}
       - FLUXWP_SETUP_SHA256=${FLUXWP_SETUP_SHA256:-}
+      - FLUXWP_SETUP_SIGNATURE=${FLUXWP_SETUP_SIGNATURE:-}
     depends_on:
       mariadb:
         condition: service_healthy

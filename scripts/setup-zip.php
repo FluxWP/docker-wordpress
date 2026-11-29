@@ -2,6 +2,13 @@
 /**
  * Download and install the Flux Setup zip.
  * HTTPS only, no redirect to another scheme, size cap, path check, optional SHA-256 pin.
+ *
+ * A zip from the official sources (updater.fluxwp.com, github.com/FluxWP) is installed only when its
+ * Ed25519 release signature verifies: the same key and message as FLXU_Signature in Flux Setup itself
+ * ("flx-sig/1\n<slug>\n<version>\n<zip sha256 hex>", file {"v":1,"kid":"<16 hex>","sig":"<base64>"}).
+ * The private key lives only in the release workflow, so a compromised update server or a swapped
+ * download cannot put its own code on a new site. A custom FLUXWP_SETUP_URL elsewhere is not checked.
+ * Emergency switch: FLUXWP_SETUP_SIGNATURE=off.
  */
 declare(strict_types=1);
 
@@ -9,6 +16,16 @@ const FLX_SETUP_MAX_BYTES = 33554432;
 const FLX_SETUP_MAX_UNCOMPRESSED = 134217728;
 const FLX_SETUP_MAX_ENTRIES = 4000;
 const FLX_SETUP_UPDATER = 'https://updater.fluxwp.com/v1/download/flx-setup/latest.zip';
+const FLX_SETUP_UPDATER_HOST = 'updater.fluxwp.com';
+const FLX_SETUP_GITHUB_OWNER = 'fluxwp';
+const FLX_SETUP_SIG_MAX_BYTES = 4096;
+// First release that verifies the signature of its own updates; an older signed zip is refused.
+const FLX_SETUP_MIN_VERSION = '1.6.1';
+// Trusted release keys: kid (first 16 hex of sha256(public key)) => base64 public key. Same list as
+// FLXU_Signature::KEYS in Flux Setup; a new key is added here first, the old one leaves a release later.
+const FLX_SETUP_KEYS = [
+	'62a6e76c0e412d9d' => 'PxeM00rC+xjZAhAGFGwxk/mHa2lb9AL0rFCw07SiH7E=',
+];
 
 function flx_setup_fail(string $message): void {
 	fwrite(STDERR, "Flux Setup: $message\n");
@@ -53,9 +70,9 @@ function flx_setup_resolve_location(string $base, string $location): string {
 	return $origin . $dir . $location;
 }
 
-function flx_setup_download(string $url, string $dest): void {
+function flx_setup_download(string $url, string $dest, int $maxBytes = FLX_SETUP_MAX_BYTES, int $maxRedirects = 4): void {
 	$current = $url;
-	for ($hop = 0; $hop < 5; $hop++) {
+	for ($hop = 0; $hop <= $maxRedirects; $hop++) {
 		if (!flx_setup_https_url($current)) {
 			throw new RuntimeException('URL must be https');
 		}
@@ -109,7 +126,7 @@ function flx_setup_download(string $url, string $dest): void {
 				$length = (int) trim(substr($header, 15));
 			}
 		}
-		if ($length > FLX_SETUP_MAX_BYTES) {
+		if ($length > $maxBytes) {
 			fclose($handle);
 			throw new RuntimeException('archive exceeds the size cap');
 		}
@@ -130,7 +147,7 @@ function flx_setup_download(string $url, string $dest): void {
 				break;
 			}
 			$written += strlen($chunk);
-			if ($written > FLX_SETUP_MAX_BYTES) {
+			if ($written > $maxBytes) {
 				fclose($handle);
 				fclose($out);
 				throw new RuntimeException('archive exceeds the size cap');
@@ -146,6 +163,138 @@ function flx_setup_download(string $url, string $dest): void {
 		return;
 	}
 	throw new RuntimeException('too many redirects');
+}
+
+/** Signature check is on unless FLUXWP_SETUP_SIGNATURE=off. */
+function flx_setup_signature_on(): bool {
+	return strtolower(trim((string) getenv('FLUXWP_SETUP_SIGNATURE'))) !== 'off';
+}
+
+/** Version from the plugin header inside the zip; '' when it cannot be read. */
+function flx_setup_zip_version(string $zipPath): string {
+	$zip = new ZipArchive();
+	if ($zip->open($zipPath) !== true) {
+		return '';
+	}
+	$stream = $zip->getStream('flx-setup/flx-setup.php');
+	$head = is_resource($stream) ? (string) fread($stream, 8192) : '';
+	if (is_resource($stream)) {
+		fclose($stream);
+	}
+	$zip->close();
+	if (!preg_match('/^[ \t\/*#@]*Version:[ \t]*(\S+)[ \t]*\r?$/mi', $head, $match)) {
+		return '';
+	}
+	return preg_match('/^[0-9][0-9A-Za-z.+-]*$/D', $match[1]) ? $match[1] : '';
+}
+
+/**
+ * Signature address for a zip address.
+ * null: not an official source, no signature needed. '': official source but not in the signed form
+ * (other path, port, another package, a version that is not the one inside the zip), refused.
+ */
+function flx_setup_signature_url(string $url, string $version): ?string {
+	$parts = parse_url($url);
+	if (!is_array($parts)) {
+		return null;
+	}
+	$host = rtrim(strtolower((string) ($parts['host'] ?? '')), '.');
+	$path = (string) ($parts['path'] ?? '');
+	$github = $host === 'github.com' && preg_match('#^/' . FLX_SETUP_GITHUB_OWNER . '/#i', $path);
+	if ($host !== FLX_SETUP_UPDATER_HOST && !$github) {
+		return null;
+	}
+	if (strtolower((string) ($parts['scheme'] ?? '')) !== 'https' || isset($parts['port']) || isset($parts['user']) || $version === '') {
+		return '';
+	}
+	if ($host === FLX_SETUP_UPDATER_HOST) {
+		if (!preg_match('#^/v1/download/flx-setup/(latest|[0-9][0-9A-Za-z.+-]*)\.zip$#D', $path, $match)) {
+			return '';
+		}
+		if ($match[1] !== 'latest' && $match[1] !== $version) {
+			return '';
+		}
+		return 'https://' . FLX_SETUP_UPDATER_HOST . '/v1/download/flx-setup/' . $version . '.zip.sig';
+	}
+	if (!preg_match('#^/[^/]+/[^/]+/releases/download/flx-setup-v([0-9][0-9A-Za-z.+-]*)/flx-setup\.zip$#D', $path, $match) || $match[1] !== $version) {
+		return '';
+	}
+	return 'https://github.com' . $path . '.sig';
+}
+
+/** Signature file + version + zip hash against the trusted keys. */
+function flx_setup_verify_signature(string $sigJson, string $version, string $zipHash, array $keys): bool {
+	if (!function_exists('sodium_crypto_sign_verify_detached')) {
+		return false;
+	}
+	$data = json_decode(trim($sigJson), true);
+	if (!is_array($data) || ($data['v'] ?? null) !== 1 || !is_string($data['kid'] ?? null) || !is_string($data['sig'] ?? null)) {
+		return false;
+	}
+	$sig = base64_decode($data['sig'], true);
+	$key = isset($keys[$data['kid']]) ? base64_decode((string) $keys[$data['kid']], true) : false;
+	if ($sig === false || strlen($sig) !== SODIUM_CRYPTO_SIGN_BYTES || $key === false || strlen($key) !== SODIUM_CRYPTO_SIGN_PUBLICKEYBYTES) {
+		return false;
+	}
+	if (!preg_match('/^[a-f0-9]{64}$/D', $zipHash)) {
+		return false;
+	}
+	try {
+		return sodium_crypto_sign_verify_detached($sig, "flx-sig/1\nflx-setup\n" . $version . "\n" . $zipHash, $key);
+	} catch (Throwable $e) {
+		return false;
+	}
+}
+
+/** Signature file body from its address (small, https only; GitHub redirects to its asset host). */
+function flx_setup_fetch_signature(string $url): string {
+	$tmp = tempnam(sys_get_temp_dir(), 'flxsig');
+	if ($tmp === false) {
+		throw new RuntimeException('could not store the signature');
+	}
+	try {
+		$redirects = strtolower((string) parse_url($url, PHP_URL_HOST)) === 'github.com' ? 3 : 0;
+		flx_setup_download($url, $tmp, FLX_SETUP_SIG_MAX_BYTES, $redirects);
+		$body = (string) file_get_contents($tmp);
+	} finally {
+		if (is_file($tmp)) {
+			unlink($tmp);
+		}
+	}
+	return $body;
+}
+
+/**
+ * Refuses a zip from an official source unless its release signature verifies. Runs before extraction.
+ * $fetch and $keys are for tests (default: flx_setup_fetch_signature, FLX_SETUP_KEYS).
+ */
+function flx_setup_check_signature(string $url, string $zipPath, ?callable $fetch = null, ?array $keys = null): void {
+	if (!flx_setup_signature_on() || flx_setup_signature_url($url, '0') === null) {
+		return;
+	}
+	if (!function_exists('sodium_crypto_sign_verify_detached')) {
+		throw new RuntimeException('the sodium extension is missing, the signature cannot be checked');
+	}
+	$version = flx_setup_zip_version($zipPath);
+	if ($version === '') {
+		throw new RuntimeException('could not read the Flux Setup version from the archive');
+	}
+	if (version_compare($version, FLX_SETUP_MIN_VERSION, '<')) {
+		throw new RuntimeException("Flux Setup $version is older than the first signed release");
+	}
+	$sigUrl = (string) flx_setup_signature_url($url, $version);
+	if ($sigUrl === '') {
+		throw new RuntimeException('the official address is not in the signed form');
+	}
+	$hash = hash_file('sha256', $zipPath);
+	try {
+		$body = $fetch !== null ? (string) $fetch($sigUrl) : flx_setup_fetch_signature($sigUrl);
+	} catch (Throwable $e) {
+		throw new RuntimeException("signature for $version could not be downloaded (" . $e->getMessage() . ')');
+	}
+	if (!is_string($hash) || !flx_setup_verify_signature($body, $version, $hash, $keys ?? FLX_SETUP_KEYS)) {
+		throw new RuntimeException("the FluxWP signature of Flux Setup $version does not match the archive");
+	}
 }
 
 function flx_setup_zip_name_ok(string $name): bool {
@@ -345,6 +494,7 @@ function flx_setup_try(string $url, string $dir, string $pin): void {
 	}
 	try {
 		flx_setup_download($url, $tmp);
+		flx_setup_check_signature($url, $tmp);
 		flx_setup_install_zip($tmp, $dir, $pin);
 	} catch (Throwable $e) {
 		if (is_file($tmp)) {
