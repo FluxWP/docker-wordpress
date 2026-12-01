@@ -19,6 +19,22 @@ RUN set -eux; \
     rm -rf /var/lib/apt/lists/* /tmp/pear; \
     php -r 'exit(extension_loaded("redis") && extension_loaded("igbinary") && defined("Redis::SERIALIZER_IGBINARY") ? 0 : 1);'
 
+# Media tools for Flux plugins: ffmpeg (video frames) and zbarimg (QR codes). Flux Qurban reads the
+# share code from the QR on the prayer PDF shown in a partner's video. Turn off with FLX_MEDIA_TOOLS=0.
+ARG FLX_MEDIA_TOOLS=1
+RUN set -eux; \
+    if [ "$FLX_MEDIA_TOOLS" = "1" ]; then \
+        if command -v apt-get >/dev/null; then \
+            apt-get update; \
+            apt-get install -y --no-install-recommends ffmpeg zbar-tools; \
+            rm -rf /var/lib/apt/lists/*; \
+        elif command -v apk >/dev/null; then \
+            apk add --no-cache ffmpeg zbar; \
+        fi; \
+        ffmpeg -hide_banner -version >/dev/null; \
+        zbarimg --version >/dev/null; \
+    fi
+
 COPY config/php/zz-flux.ini /usr/local/etc/php/conf.d/zz-flux.ini
 COPY config/wordpress/wp-config-extra.php /usr/local/etc/flux/wp-config-extra.php
 COPY config/apache/zz-flux.conf /usr/local/share/flux/apache.conf
