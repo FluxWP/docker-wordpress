@@ -4,11 +4,10 @@
   "private": true,
   "description": "Flux QR Scan: reads QR codes from a video or photo (ffmpeg + ZXing). Used by Flux Qurban for partner videos.",
   "license": "MIT",
-  "type": "module",
-  "main": "server.mjs",
+  "main": "app.js",
   "engines": { "node": ">=20" },
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node app.js",
     "test": "node --test"
   },
   "dependencies": {
