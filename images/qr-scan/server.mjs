@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.3';
+const VERSION = '1.1.4';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -32,6 +32,9 @@ export const config = {
   fps: Number(process.env.FLX_SCAN_FPS || 2),
   width: Number(process.env.FLX_SCAN_WIDTH || 1280),
   parallel: Math.max(1, Number(process.env.FLX_SCAN_PARALLEL || 1)), // shared hosts: keep 1
+  // ffmpeg threads per step. Shared hosts (Hostinger) cap processes/threads per account; ffmpeg's
+  // default of one thread per CPU then fails to start them and writes no frames. 1 is enough here.
+  threads: String(Math.max(1, Math.min(16, Number(process.env.FLX_SCAN_THREADS || 1)))),
   timeoutMs: Number(process.env.FLX_SCAN_TIMEOUT || 90) * 1000,
 };
 
@@ -103,15 +106,17 @@ function run(bin, args, timeoutMs) {
     p.stderr.on('data', (d) => { if (err.length < 4000) err += d; });
     const t = setTimeout(() => p.kill('SIGKILL'), timeoutMs);
     p.on('error', (e) => { clearTimeout(t); reject(e); });
-    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve() : reject(new Error('ffmpeg: ' + (err.trim().split('\n').pop() || 'exit ' + code))); });
+    p.on('close', (code) => { clearTimeout(t); code === 0 ? resolve() : reject(new Error('ffmpeg: ' + ([...new Set(err.trim().split('\n').map((l) => l.trim()).filter(Boolean))].slice(-3).join(' / ') || 'exit ' + code))); });
   });
 }
 
+const thrIn = () => ['-threads', config.threads, '-filter_threads', config.threads];
+const thrOut = () => ['-threads', config.threads];
 const scaleVf = (opts) => `scale='min(${opts.width},iw)':-2`;
 const jpgs = async (dir) => (await readdir(dir)).filter((f) => f.endsWith('.jpg')).sort();
 
 async function framesOfImage(src, dir, opts) {
-  await run(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', src, '-vf', scaleVf(opts), '-q:v', '3', '-frames:v', '1', join(dir, 'f%04d.jpg')], config.timeoutMs);
+  await run(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...thrIn(), '-i', src, '-vf', scaleVf(opts), '-q:v', '3', '-frames:v', '1', ...thrOut(), join(dir, 'f%04d.jpg')], config.timeoutMs);
   return jpgs(dir);
 }
 
@@ -121,18 +126,18 @@ async function framesOfImage(src, dir, opts) {
  * cheapest; the first that gives frames wins. With none, the error names the streams ffmpeg sees.
  */
 async function framesOfVideo(src, dir, opts, size) {
-  const base = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
+  const base = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...thrIn()];
   const out = join(dir, 'f%04d.jpg');
   const step = (1 / opts.fps).toFixed(3);
   const maxFrames = String(Math.ceil(opts.seconds * opts.fps) + 1);
   const ways = [
     // 1. Plain: n frames a second over the first seconds.
-    [...base, '-t', String(opts.seconds), '-i', src, '-map', '0:V:0', '-vf', `fps=${opts.fps},${scaleVf(opts)}`, '-q:v', '3', out],
+    [...base, '-t', String(opts.seconds), '-i', src, '-map', '0:V:0', '-vf', `fps=${opts.fps},${scaleVf(opts)}`, '-q:v', '3', ...thrOut(), out],
     // 2. Edit list ignored, time stamps rebuilt, frames picked by their own time (no fps filter).
     [...base, '-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err', '-ignore_editlist', '1', '-i', src, '-map', '0:V:0', '-t', String(opts.seconds),
-      '-vf', `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${step}),${scaleVf(opts)}`, '-fps_mode', 'vfr', '-q:v', '3', '-frames:v', maxFrames, out],
+      '-vf', `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${step}),${scaleVf(opts)}`, '-fps_mode', 'vfr', '-q:v', '3', '-frames:v', maxFrames, ...thrOut(), out],
     // 3. Key frames only, no timing at all.
-    [...base, '-skip_frame', 'nokey', '-i', src, '-map', '0:V:0', '-vf', scaleVf(opts), '-fps_mode', 'passthrough', '-q:v', '3', '-frames:v', maxFrames, out],
+    [...base, '-skip_frame', 'nokey', '-i', src, '-map', '0:V:0', '-vf', scaleVf(opts), '-fps_mode', 'passthrough', '-q:v', '3', '-frames:v', maxFrames, ...thrOut(), out],
   ];
   let last;
   for (const args of ways) {
@@ -247,7 +252,7 @@ export function handler(req, res) {
     return send(res, 200, { ok: true, message: 'Flux QR Scan is an API, not a web page. Status: GET /healthz. Read a file: POST /scan with the key.' });
   }
   if (req.method === 'GET' && url.pathname === '/healthz') {
-    return send(res, 200, { ok: true, service: 'flux-qr-scan', version: VERSION, ready: !!config.key, busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts() });
+    return send(res, 200, { ok: true, service: 'flux-qr-scan', version: VERSION, ready: !!config.key, busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts(), threads: Number(config.threads) });
   }
   if (url.pathname !== '/scan') return send(res, 404, { ok: false, error: 'not_found' });
   if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method' });

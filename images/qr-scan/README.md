@@ -49,6 +49,7 @@ temp folder during the request and removed afterwards; leftovers of a killed req
 | `FLX_SCAN_FPS` | `2` | Frames read per second of video. |
 | `FLX_SCAN_WIDTH` | `1280` | Frames are scaled down to this width. |
 | `FLX_SCAN_PARALLEL` | `1` | Files processed at the same time; the rest wait. Keep `1` on shared hosting. |
+| `FLX_SCAN_THREADS` | `1` | ffmpeg threads per step. Shared hosts limit threads per account; with ffmpeg's default (one per CPU) it writes no frames there ("received no packets"). |
 | `FLX_SCAN_TIMEOUT` | `90` | Seconds before ffmpeg is stopped. |
 | `FFMPEG_PATH` | ffmpeg-static | ffmpeg binary. The Docker image sets it to the system ffmpeg. |
 
