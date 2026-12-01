@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- QR scan service 1.1.2: the bare address (`/`) answers only a short note; status and counters are on `/healthz` alone.
 - QR scan service 1.1.1: a link that answers with a page (HTML/JSON, e.g. a CDN or firewall challenge in front of the site) is reported as a download error (502) with the content type, so the site falls back to uploading the file instead of getting an unreadable-file error.
 - QR scan service 1.1.0: reader settings per request (`opts` in the JSON body or the `X-Scan-Opts` header): frames per second, seconds, frame width, ZXing `tryHarder` / `tryRotate` / `tryInvert` / `tryDownscale` / `binarizer`, and stop at the first code. Values are clamped, the answer echoes the settings used and `/healthz` shows the defaults. Flux Qurban 0.7.2 sets them from its screen and its test window.
 - QR scan service: starts from a CommonJS entry (`app.js`), so Hostinger / Passenger, which load the entry with `require()`, actually start it (it answered 503 before). `npm start` and the Docker image use the same entry.

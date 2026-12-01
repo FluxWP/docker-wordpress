@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -193,7 +193,11 @@ async function slot(fn) {
 
 export function handler(req, res) {
   const url = new URL(req.url, 'http://x');
-  if (req.method === 'GET' && (url.pathname === '/healthz' || url.pathname === '/')) {
+  if (req.method === 'GET' && url.pathname === '/') {
+    // The bare address shows only a note; status and counters are on /healthz.
+    return send(res, 200, { ok: true, message: 'Flux QR Scan is an API, not a web page. Status: GET /healthz. Read a file: POST /scan with the key.' });
+  }
+  if (req.method === 'GET' && url.pathname === '/healthz') {
     return send(res, 200, { ok: true, service: 'flux-qr-scan', version: VERSION, ready: !!config.key, busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts() });
   }
   if (url.pathname !== '/scan') return send(res, 404, { ok: false, error: 'not_found' });
