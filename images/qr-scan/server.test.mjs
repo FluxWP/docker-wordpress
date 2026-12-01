@@ -86,3 +86,18 @@ test('POST /scan needs the key and a media type', async () => {
     s.close();
   }
 });
+
+test('bare address answers only a note', async () => {
+  const s = await server();
+  try {
+    const r = await fetch(s.url + '/');
+    const j = await r.json();
+    assert.equal(r.status, 200);
+    assert.equal(j.version, undefined);
+    assert.equal(j.done, undefined);
+    const h = await (await fetch(s.url + '/healthz')).json();
+    assert.equal(h.service, 'flux-qr-scan');
+  } finally {
+    s.close();
+  }
+});

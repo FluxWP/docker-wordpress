@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.0';
+const VERSION = '1.1.2';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -147,6 +147,9 @@ export async function download(link) {
   try {
     const r = await fetch(u, { signal: ac.signal, redirect: 'follow' });
     if (!r.ok || !r.body) throw new Error('download: HTTP ' + r.status);
+    const ct = String(r.headers.get('content-type') || '').toLowerCase();
+    // A CDN or firewall in front of the site may answer the link with a page instead of the file.
+    if (/^(text\/|application\/(json|xml|xhtml))/.test(ct)) throw new Error('download: got ' + ct.split(';')[0] + ' instead of the file (CDN or firewall in front of the site?)');
     if (Number(r.headers.get('content-length') || 0) > config.maxBytes) throw new Error('too_large');
     const parts = [];
     let size = 0;
@@ -190,7 +193,11 @@ async function slot(fn) {
 
 export function handler(req, res) {
   const url = new URL(req.url, 'http://x');
-  if (req.method === 'GET' && (url.pathname === '/healthz' || url.pathname === '/')) {
+  if (req.method === 'GET' && url.pathname === '/') {
+    // The bare address shows only a note; status and counters are on /healthz.
+    return send(res, 200, { ok: true, message: 'Flux QR Scan is an API, not a web page. Status: GET /healthz. Read a file: POST /scan with the key.' });
+  }
+  if (req.method === 'GET' && url.pathname === '/healthz') {
     return send(res, 200, { ok: true, service: 'flux-qr-scan', version: VERSION, ready: !!config.key, busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts() });
   }
   if (url.pathname !== '/scan') return send(res, 404, { ok: false, error: 'not_found' });

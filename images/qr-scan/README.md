@@ -14,6 +14,7 @@ hosting (Hostinger and similar) where those tools can't be installed.
 | :-- | :-- |
 | `POST /scan` with `Authorization: Bearer <FLX_SCAN_KEY>`, `Content-Type: application/json`, body `{"url":"https://site/…","mime":"video/mp4"}` | The service downloads the file from the link and answers `{"ok":true,"codes":["#6201362"],"frames":12,"ms":1830}` |
 | `POST /scan` with the key, body = the raw file, `Content-Type: video/*` or `image/*` | Same answer (fallback when the service can't reach the site) |
+| `GET /` | Only a short note that this is an API (no status) |
 | `GET /healthz` | `{"ok":true,"ready":true,"busy":0,"waiting":0,"parallel":1,"done":12,"failed":0,...}` (status for the WordPress settings screen; no key, no file data) |
 
 ### Reader settings per request
