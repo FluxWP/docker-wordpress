@@ -1,0 +1,69 @@
+# Flux QR Scan
+
+A small HTTP service that reads QR codes from a video or photo. Flux Qurban uses it to find the
+share record when a partner sends the Qurban video without typing the code: the QR on the prayer
+PDF is read from the video frames.
+
+WordPress sites built from the FluxWP Docker image don't need it, because that image ships
+`ffmpeg` and `zbarimg` and the plugin uses them directly. Use this service for sites on shared
+hosting (Hostinger and similar) where those tools can't be installed.
+
+## API
+
+| Request | Answer |
+| :-- | :-- |
+| `POST /scan` with `Authorization: Bearer <FLX_SCAN_KEY>`, `Content-Type: application/json`, body `{"url":"https://site/…","mime":"video/mp4"}` | The service downloads the file from the link and answers `{"ok":true,"codes":["#6201362"],"frames":12,"ms":1830}` |
+| `POST /scan` with the key, body = the raw file, `Content-Type: video/*` or `image/*` | Same answer (fallback when the service can't reach the site) |
+| `GET /healthz` | `{"ok":true,"ready":true,"busy":0,"waiting":0,"parallel":1,"done":12,"failed":0,...}` (status for the WordPress settings screen; no key, no file data) |
+
+Errors: `401` wrong key, `413` file too large, `415` not a video or image, `502` the link couldn't be downloaded, `422` file couldn't be read.
+Flux Qurban sends a one-time link that works for 10 minutes, so the site has no upload or memory limit to hit; the answer comes back on the same request.
+Only the first 40 seconds of a video are read (2 frames per second). The file is kept in a private
+temp folder during the request and removed afterwards; nothing is stored or logged.
+
+## Settings (environment)
+
+| Variable | Default | Meaning |
+| :-- | :-- | :-- |
+| `FLX_SCAN_KEY` | (empty) | Shared key, required. Use a long random value (`openssl rand -hex 24`). Without it `/scan` answers 401. |
+| `PORT` | `3000` (`80` in Docker) | Port to listen on. |
+| `FLX_SCAN_MAX_MB` | `100` | Largest file accepted. |
+| `FLX_SCAN_SECONDS` | `40` | How much of a video is read. |
+| `FLX_SCAN_FPS` | `2` | Frames read per second of video. |
+| `FLX_SCAN_PARALLEL` | `1` | Files processed at the same time; the rest wait. Keep `1` on shared hosting. |
+| `FLX_SCAN_TIMEOUT` | `90` | Seconds before ffmpeg is stopped. |
+| `FFMPEG_PATH` | ffmpeg-static | ffmpeg binary. The Docker image sets it to the system ffmpeg. |
+
+## Run on Docker
+
+```sh
+cd images/qr-scan
+FLX_SCAN_KEY=$(openssl rand -hex 24) docker compose up -d   # listens on :8090
+```
+
+The image is `ghcr.io/fluxwp/wordpress:qr-scan-node22` (amd64 + arm64, rebuilt daily). On Coolify,
+add it as a Docker Compose app with this file and set `FLX_SCAN_KEY`, then give it a domain.
+
+## Run on Hostinger (Node.js app)
+
+1. hPanel > Websites > Add website > Node.js app, from GitHub: repository `FluxWP/docker-wordpress`,
+   root directory `images/qr-scan`.
+2. Node 22, install command `npm install` (it downloads ffmpeg through `ffmpeg-static`), start command
+   `npm start`, no build command.
+3. Environment variable `FLX_SCAN_KEY` = a long random value. Hostinger sets `PORT` itself.
+4. Give it an address such as `qr.example.org` and open `https://qr.example.org/healthz`: it should
+   show `"ready":true`.
+
+Hostinger stops idle Node apps, so the first video after a quiet period waits a few seconds longer.
+
+## Connect WordPress
+
+Kurban settings > WhatsApp > **QR service**: the service address (`https://qr.example.org`) and the
+same key. When the server has its own `ffmpeg` and `zbarimg`, those are used first and the service is
+only the fallback.
+
+## Test
+
+```sh
+npm install && npm test   # makes a short video with a QR code and reads it back
+```

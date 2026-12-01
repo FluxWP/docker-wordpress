@@ -40,6 +40,17 @@ jobs:
           php tests/realtime.php
           docker stop ci-redis
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: QR scan service (ffmpeg + ZXing)
+        working-directory: images/qr-scan
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg >/dev/null
+          npm ci --ignore-scripts
+          FFMPEG_PATH=/usr/bin/ffmpeg npm test
+
       - name: Flux Setup download script (release signature)
         run: |
           php -l scripts/setup-zip.php
