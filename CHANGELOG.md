@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- QR scan service 1.1.1: a link that answers with a page (HTML/JSON, e.g. a CDN or firewall challenge in front of the site) is reported as a download error (502) with the content type, so the site falls back to uploading the file instead of getting an unreadable-file error.
 - QR scan service 1.1.0: reader settings per request (`opts` in the JSON body or the `X-Scan-Opts` header): frames per second, seconds, frame width, ZXing `tryHarder` / `tryRotate` / `tryInvert` / `tryDownscale` / `binarizer`, and stop at the first code. Values are clamped, the answer echoes the settings used and `/healthz` shows the defaults. Flux Qurban 0.7.2 sets them from its screen and its test window.
 - QR scan service: starts from a CommonJS entry (`app.js`), so Hostinger / Passenger, which load the entry with `require()`, actually start it (it answered 503 before). `npm start` and the Docker image use the same entry.
 - New **Flux QR Scan** service (`images/qr-scan`, image `ghcr.io/fluxwp/wordpress:qr-scan-node22`): `POST /scan` with a short-lived link to a video or photo (or the file itself) returns the QR codes in it (ffmpeg + ZXing, key-protected, nothing stored, status on `/healthz`). Runs on Docker (`images/qr-scan/docker-compose.yaml`) or as a plain Node.js app on Hostinger (root directory `images/qr-scan`, `npm start`). Flux Qurban uses it for sites without their own ffmpeg. Tested in the validate workflow.

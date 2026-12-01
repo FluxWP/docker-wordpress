@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -147,6 +147,9 @@ export async function download(link) {
   try {
     const r = await fetch(u, { signal: ac.signal, redirect: 'follow' });
     if (!r.ok || !r.body) throw new Error('download: HTTP ' + r.status);
+    const ct = String(r.headers.get('content-type') || '').toLowerCase();
+    // A CDN or firewall in front of the site may answer the link with a page instead of the file.
+    if (/^(text\/|application\/(json|xml|xhtml))/.test(ct)) throw new Error('download: got ' + ct.split(';')[0] + ' instead of the file (CDN or firewall in front of the site?)');
     if (Number(r.headers.get('content-length') || 0) > config.maxBytes) throw new Error('too_large');
     const parts = [];
     let size = 0;
