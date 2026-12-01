@@ -36,6 +36,21 @@ test('reads the code from a video', async () => {
   assert.ok(out.frames >= 5);
 });
 
+test('reader settings: clamped, and used for the frames', async () => {
+  const { readOpts } = await import('./server.mjs');
+  const o = readOpts({ fps: 99, seconds: -3, width: 'x', binarizer: 'nope', tryRotate: 0, stopAtFirst: '1' });
+  assert.equal(o.fps, 10);
+  assert.equal(o.seconds, 1);
+  assert.equal(o.binarizer, 'LocalAverage');
+  assert.equal(o.tryRotate, false);
+  assert.equal(o.stopAtFirst, true);
+  const out = await scanFile(video, 'video/mp4', readOpts({ fps: 1, stopAtFirst: true }));
+  assert.deepEqual(out.codes, ['#6201362']);
+  assert.equal(out.opts.fps, 1);
+  const slow = await scanFile(video, 'video/mp4', readOpts({ fps: 1 }));
+  assert.ok(out.frames <= slow.frames);
+});
+
 test('reads the code from a photo', async () => {
   assert.deepEqual((await scanFile(photo, 'image/png')).codes, ['#6201362']);
 });
