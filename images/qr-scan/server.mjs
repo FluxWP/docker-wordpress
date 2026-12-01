@@ -218,9 +218,12 @@ export async function sweep(maxAgeMs = 3600000) {
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+/** Starts the server. Called by app.js (any launcher: node, npm start, Hostinger/Passenger, Docker). */
+export function start() {
   void sweep(0);
   setInterval(() => void sweep(), 3600000).unref();
   if (!config.key) console.warn('FLX_SCAN_KEY is empty: /scan answers 401 until it is set.');
-  createServer(handler).listen(config.port, () => console.log(`flux-qr-scan on :${config.port}`));
+  const server = createServer(handler);
+  server.listen(config.port, () => console.log(`flux-qr-scan on :${config.port}`));
+  return server;
 }

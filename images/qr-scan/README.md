@@ -49,7 +49,7 @@ add it as a Docker Compose app with this file and set `FLX_SCAN_KEY`, then give 
 1. hPanel > Websites > Add website > Node.js app, from GitHub: repository `FluxWP/docker-wordpress`,
    root directory `images/qr-scan`.
 2. Node 22, install command `npm install` (it downloads ffmpeg through `ffmpeg-static`), start command
-   `npm start`, no build command.
+   `npm start` (entry `app.js`), no build command.
 3. Environment variable `FLX_SCAN_KEY` = a long random value. Hostinger sets `PORT` itself.
 4. Give it an address such as `qr.example.org` and open `https://qr.example.org/healthz`: it should
    show `"ready":true`.
