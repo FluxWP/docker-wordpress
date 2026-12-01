@@ -12,7 +12,7 @@
 // that is removed after each request.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -207,7 +207,20 @@ export function handler(req, res) {
   req.on('close', () => { if (over && !res.headersSent) send(res, 413, { ok: false, error: 'too_large' }); });
 }
 
+/** Removes temp folders a crashed or killed request left behind (older than one hour). */
+export async function sweep(maxAgeMs = 3600000) {
+  const base = tmpdir();
+  for (const name of await readdir(base).catch(() => [])) {
+    if (!name.startsWith('flx-scan-')) continue;
+    const p = join(base, name);
+    const st = await stat(p).catch(() => null);
+    if (st && Date.now() - st.mtimeMs > maxAgeMs) await rm(p, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 if (import.meta.url === `file://${process.argv[1]}`) {
+  void sweep(0);
+  setInterval(() => void sweep(), 3600000).unref();
   if (!config.key) console.warn('FLX_SCAN_KEY is empty: /scan answers 401 until it is set.');
   createServer(handler).listen(config.port, () => console.log(`flux-qr-scan on :${config.port}`));
 }

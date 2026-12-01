@@ -19,7 +19,7 @@ hosting (Hostinger and similar) where those tools can't be installed.
 Errors: `401` wrong key, `413` file too large, `415` not a video or image, `502` the link couldn't be downloaded, `422` file couldn't be read.
 Flux Qurban sends a one-time link that works for 10 minutes, so the site has no upload or memory limit to hit; the answer comes back on the same request.
 Only the first 40 seconds of a video are read (2 frames per second). The file is kept in a private
-temp folder during the request and removed afterwards; nothing is stored or logged.
+temp folder during the request and removed afterwards; leftovers of a killed request are swept at start and every hour. Nothing is stored or logged (only a counter in memory for `/healthz`).
 
 ## Settings (environment)
 
