@@ -16,6 +16,22 @@ hosting (Hostinger and similar) where those tools can't be installed.
 | `POST /scan` with the key, body = the raw file, `Content-Type: video/*` or `image/*` | Same answer (fallback when the service can't reach the site) |
 | `GET /healthz` | `{"ok":true,"ready":true,"busy":0,"waiting":0,"parallel":1,"done":12,"failed":0,...}` (status for the WordPress settings screen; no key, no file data) |
 
+### Reader settings per request
+
+The caller can tune the reader for one request: `opts` in the JSON body, or the `X-Scan-Opts` header (JSON) when the raw file is sent. Missing keys use the environment defaults; values are clamped. The answer repeats the settings it used in `opts`, and `/healthz` shows the defaults in `defaults`. Flux Qurban sends the values from its settings screen and from the test window.
+
+| Key | Default | Range / values | Effect |
+| :-- | :-- | :-- | :-- |
+| `fps` | `FLX_SCAN_FPS` (2) | 0.2–10 | Frames read per second of video. More finds a QR shown briefly, but is slower. |
+| `seconds` | `FLX_SCAN_SECONDS` (40) | 1–600 | How much of the video is read. |
+| `width` | `FLX_SCAN_WIDTH` (1280) | 240–3840 | Frames are scaled down to this width. Higher helps with a small or far QR. |
+| `tryHarder` | `true` | bool | Slower, more thorough search. |
+| `tryRotate` | `true` | bool | Also try 90°/180°/270°. |
+| `tryInvert` | `true` | bool | Also try light-on-dark. |
+| `tryDownscale` | `true` | bool | Also try smaller copies of large frames. |
+| `binarizer` | `LocalAverage` | `LocalAverage`, `GlobalHistogram`, `FixedThreshold`, `BoolCast` | How the frame is turned black and white. `GlobalHistogram` can help with even, bright light. |
+| `stopAtFirst` | `false` | bool | Stop at the first frame with a code (faster; misses a second PDF in the same video). |
+
 Errors: `401` wrong key, `413` file too large, `415` not a video or image, `502` the link couldn't be downloaded, `422` file couldn't be read.
 Flux Qurban sends a one-time link that works for 10 minutes, so the site has no upload or memory limit to hit; the answer comes back on the same request.
 Only the first 40 seconds of a video are read (2 frames per second). The file is kept in a private
@@ -30,6 +46,7 @@ temp folder during the request and removed afterwards; leftovers of a killed req
 | `FLX_SCAN_MAX_MB` | `100` | Largest file accepted. |
 | `FLX_SCAN_SECONDS` | `40` | How much of a video is read. |
 | `FLX_SCAN_FPS` | `2` | Frames read per second of video. |
+| `FLX_SCAN_WIDTH` | `1280` | Frames are scaled down to this width. |
 | `FLX_SCAN_PARALLEL` | `1` | Files processed at the same time; the rest wait. Keep `1` on shared hosting. |
 | `FLX_SCAN_TIMEOUT` | `90` | Seconds before ffmpeg is stopped. |
 | `FFMPEG_PATH` | ffmpeg-static | ffmpeg binary. The Docker image sets it to the system ffmpeg. |
