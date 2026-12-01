@@ -1,0 +1,13 @@
+# Flux QR Scan on its own (any Docker host or Coolify).
+#   FLX_SCAN_KEY=$(openssl rand -hex 24) docker compose up -d
+# Then in WordPress: Kurban settings > WhatsApp > QR service: http(s)://<host>:8090 + the same key.
+services:
+  qr-scan:
+    image: 'ghcr.io/fluxwp/wordpress:qr-scan-node22'
+    restart: unless-stopped
+    environment:
+      FLX_SCAN_KEY: '${FLX_SCAN_KEY:?set FLX_SCAN_KEY}'
+      FLX_SCAN_PARALLEL: '${FLX_SCAN_PARALLEL:-2}'
+      FLX_SCAN_MAX_MB: '${FLX_SCAN_MAX_MB:-100}'
+    ports:
+      - '${FLX_SCAN_PORT:-8090}:80'

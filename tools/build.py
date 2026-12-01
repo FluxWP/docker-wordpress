@@ -28,6 +28,7 @@ BUILDS = {
     "nginx-1.30": ("images/nginx/Dockerfile", "nginx:1.30-alpine"),
     "wpapi-node22": ("images/wpapi/Dockerfile", "node:22-alpine"),
     "realtime-bun1.4": ("images/realtime/Dockerfile", "oven/bun:1.4-alpine"),
+    "qr-scan-node22": ("images/qr-scan/Dockerfile", "node:22-alpine"),
 }
 
 IMAGES = {
