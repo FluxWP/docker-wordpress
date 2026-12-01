@@ -22,7 +22,7 @@ import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.2';
+const VERSION = '1.1.3';
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -107,6 +107,62 @@ function run(bin, args, timeoutMs) {
   });
 }
 
+const scaleVf = (opts) => `scale='min(${opts.width},iw)':-2`;
+const jpgs = async (dir) => (await readdir(dir)).filter((f) => f.endsWith('.jpg')).sort();
+
+async function framesOfImage(src, dir, opts) {
+  await run(ffmpegPath(), ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', src, '-vf', scaleVf(opts), '-q:v', '3', '-frames:v', '1', join(dir, 'f%04d.jpg')], config.timeoutMs);
+  return jpgs(dir);
+}
+
+/**
+ * Frames of a video. Phone videos (WhatsApp, iPhone) can carry edit lists, odd time stamps or extra
+ * streams; then the plain fps filter writes nothing ("received no packets"). So: three ways, from the
+ * cheapest; the first that gives frames wins. With none, the error names the streams ffmpeg sees.
+ */
+async function framesOfVideo(src, dir, opts, size) {
+  const base = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
+  const out = join(dir, 'f%04d.jpg');
+  const step = (1 / opts.fps).toFixed(3);
+  const maxFrames = String(Math.ceil(opts.seconds * opts.fps) + 1);
+  const ways = [
+    // 1. Plain: n frames a second over the first seconds.
+    [...base, '-t', String(opts.seconds), '-i', src, '-map', '0:V:0', '-vf', `fps=${opts.fps},${scaleVf(opts)}`, '-q:v', '3', out],
+    // 2. Edit list ignored, time stamps rebuilt, frames picked by their own time (no fps filter).
+    [...base, '-fflags', '+genpts+discardcorrupt', '-err_detect', 'ignore_err', '-ignore_editlist', '1', '-i', src, '-map', '0:V:0', '-t', String(opts.seconds),
+      '-vf', `select=isnan(prev_selected_t)+gte(t-prev_selected_t\\,${step}),${scaleVf(opts)}`, '-fps_mode', 'vfr', '-q:v', '3', '-frames:v', maxFrames, out],
+    // 3. Key frames only, no timing at all.
+    [...base, '-skip_frame', 'nokey', '-i', src, '-map', '0:V:0', '-vf', scaleVf(opts), '-fps_mode', 'passthrough', '-q:v', '3', '-frames:v', maxFrames, out],
+  ];
+  let last;
+  for (const args of ways) {
+    for (const f of await jpgs(dir)) await rm(join(dir, f), { force: true });
+    try {
+      await run(ffmpegPath(), args, config.timeoutMs);
+      const got = await jpgs(dir);
+      if (got.length) return got;
+      last = new Error('ffmpeg: no frames');
+    } catch (e) {
+      last = e;
+    }
+  }
+  throw new Error(`${last?.message || 'ffmpeg failed'} | ${await describe(src, size)}`);
+}
+
+/** What ffmpeg sees in the file: duration and streams, for the error message. */
+async function describe(src, size) {
+  const info = await new Promise((resolve) => {
+    const p = spawn(ffmpegPath(), ['-hide_banner', '-nostdin', '-i', src], { stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    p.stderr.on('data', (d) => { if (err.length < 8000) err += d; });
+    const t = setTimeout(() => p.kill('SIGKILL'), 15000);
+    p.on('error', () => { clearTimeout(t); resolve(''); });
+    p.on('close', () => { clearTimeout(t); resolve(err); });
+  });
+  const lines = info.split('\n').map((l) => l.trim()).filter((l) => /^(Duration|Stream #)/.test(l) || /Invalid data|moov atom/.test(l));
+  return [`${Math.round(size / 1024)} KB`, ...new Set(lines.map((l) => l.replace(/\s+/g, ' ').replace(/^\[[^\]]+\] /, '').slice(0, 140)))].join(' · ');
+}
+
 /** QR texts in a video or photo: ffmpeg turns it into frames, ZXing reads each one. */
 export async function scanFile(buf, mime = '', opts = readOpts()) {
   const dir = await mkdtemp(join(tmpdir(), 'flx-scan-'));
@@ -118,14 +174,7 @@ export async function scanFile(buf, mime = '', opts = readOpts()) {
       const codes = await codesInImage(buf, opts).catch(() => []);
       if (codes.length) return { codes: [...new Set(codes)], frames: 1, opts };
     }
-    const vf = isImage ? `scale='min(${opts.width},iw)':-2` : `fps=${opts.fps},scale='min(${opts.width},iw)':-2`;
-    const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y'];
-    if (!isImage) args.push('-t', String(opts.seconds));
-    args.push('-i', src, '-vf', vf, '-q:v', '3');
-    if (isImage) args.push('-frames:v', '1');
-    args.push(join(dir, 'f%04d.jpg'));
-    await run(ffmpegPath(), args, config.timeoutMs);
-    const frames = (await readdir(dir)).filter((f) => f.endsWith('.jpg')).sort();
+    const frames = isImage ? await framesOfImage(src, dir, opts) : await framesOfVideo(src, dir, opts, buf.length);
     const codes = new Set();
     for (const f of frames) {
       // Every frame: a partner may show several prayer PDFs (several shares) in one video.
@@ -244,7 +293,7 @@ export function handler(req, res) {
       send(res, 200, { ok: true, ...out, ms: Date.now() - t0 });
     } catch (e) {
       failed++;
-      send(res, 422, { ok: false, error: 'scan', message: String(e?.message || e).slice(0, 300) });
+      send(res, 422, { ok: false, error: 'scan', message: String(e?.message || e).slice(0, 900) });
     }
   });
   req.on('close', () => { if (over && !res.headersSent) send(res, 413, { ok: false, error: 'too_large' }); });

@@ -101,3 +101,14 @@ test('bare address answers only a note', async () => {
     s.close();
   }
 });
+
+test('phone-style clip (edit list, cover art) still gives the code', async () => {
+  ff(['-f', 'lavfi', '-i', 'color=red:s=160x120', '-frames:v', '1', join(dir, 'cover.png')]);
+  ff(['-ss', '0.7', '-i', join(dir, 'clip.mp4'), '-i', join(dir, 'cover.png'), '-map', '0', '-map', '1', '-c', 'copy', '-c:v:1', 'png', '-disposition:v:1', 'attached_pic', join(dir, 'phone.mp4')]);
+  const out = await scanFile(readFileSync(join(dir, 'phone.mp4')), 'video/mp4');
+  assert.deepEqual(out.codes, ['#6201362']);
+});
+
+test('unreadable file: the error says what ffmpeg saw', async () => {
+  await assert.rejects(scanFile(Buffer.from('not a video at all'), 'video/mp4'), (e) => /ffmpeg/.test(e.message) && /KB/.test(e.message));
+});
