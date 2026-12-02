@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import type { WebhookConfig } from './contract.ts';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 /** Evolution API version FluxWP checks against. */
 export const EVOLUTION_COMPAT = '2.3.0';
 
@@ -32,7 +32,20 @@ export interface InstanceSettings {
 }
 
 /** Settings the bridge really applies; the others are stored and returned only (WordPress greys them out). */
-export const SETTINGS_APPLIED = ['groupsIgnore'] as const;
+export const SETTINGS_APPLIED = ['groupsIgnore', 'readMessages', 'readStatus'] as const;
+
+/** Keys of an incoming message that the readMessages / readStatus settings want marked read (status updates are "status@broadcast"). */
+export function autoReadKeys(settings: InstanceSettings | undefined, event: string, data: unknown): Array<{ remoteJid: string; id: string; fromMe: boolean; participant?: string }> {
+  if (!settings || event !== 'messages.upsert') return [];
+  const out: Array<{ remoteJid: string; id: string; fromMe: boolean; participant?: string }> = [];
+  for (const rec of Array.isArray(data) ? data : [data]) {
+    const key = (rec as { key?: { remoteJid?: string; id?: string; fromMe?: boolean; participant?: string } } | null)?.key;
+    if (!key?.id || !key.remoteJid || key.fromMe) continue;
+    const status = key.remoteJid === 'status@broadcast';
+    if (status ? settings.readStatus : settings.readMessages) out.push({ remoteJid: key.remoteJid, id: key.id, fromMe: false, ...(key.participant ? { participant: key.participant } : {}) });
+  }
+  return out;
+}
 
 export function normalizeSettings(src: Record<string, unknown> | undefined): InstanceSettings {
   const o = src || {};
