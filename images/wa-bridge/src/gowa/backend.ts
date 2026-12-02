@@ -266,9 +266,12 @@ export class GowaBackend implements Backend {
         return;
       }
       case 'device.logged_out':
+        s.lastError = `${event}: ${String(data.reason || data.code || '')}`.trim();
+        s.loggedOut(401);
+        return;
       case 'device.temporary_ban':
         s.lastError = `${event}: ${String(data.reason || data.code || '')}`.trim();
-        s.setState('close');
+        s.setState('close', 403);
         return;
       case 'device.reachout_timelock':
         s.lastError = `${event}: ${String(data.reason || '')}`.trim();

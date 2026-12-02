@@ -83,8 +83,14 @@ export class Session {
 
   async logout(): Promise<void> {
     await this.backend.logout(this);
+    this.loggedOut();
+  }
+
+  /** The account was unlinked (from WordPress, the phone or the server): Evolution sends close/401 and logout.instance. */
+  loggedOut(reason = 401): void {
     this.me = null;
-    this.setState('close');
+    this.setState('close', reason);
+    this.emit('logout.instance', { instance: this.name, statusReason: reason });
   }
 
   destroy(): Promise<void> {
@@ -113,7 +119,8 @@ export class Session {
     if (u.state) this.setState(u.state);
   }
 
-  setState(next: ConnectionState): void {
+  /** reason: Evolution's statusReason on close (401 logged out, 403 banned, 428 connection lost). */
+  setState(next: ConnectionState, reason?: number): void {
     if (next === 'open') {
       this.qr = '';
       this.pairingCode = '';
@@ -121,7 +128,13 @@ export class Session {
     }
     if (next === this.state) return;
     this.state = next;
-    this.emit('connection.update', { instance: this.name, state: next, wuid: this.me?.jid || undefined, profileName: this.me?.name || undefined });
+    this.emit('connection.update', {
+      instance: this.name,
+      state: next,
+      statusReason: next === 'close' ? (reason ?? 428) : next === 'open' ? 200 : undefined,
+      wuid: this.me?.jid || undefined,
+      profileName: this.me?.name || undefined,
+    });
   }
 
   /* ---------- ids ---------- */

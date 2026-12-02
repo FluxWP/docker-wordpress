@@ -237,10 +237,13 @@ export class OpenWaBackend implements Backend {
       case 'session.authenticated':
         s.update({ phone: String(data.phone || ''), name: String(data.pushName || ''), connectedAt: Date.now(), state: 'open' });
         return;
-      case 'session.disconnected':
+      case 'session.disconnected': {
         s.lastError = String(data.reason || '');
-        s.setState('close');
+        // Unlinked on the phone / replaced by another session: needs a new QR, not a restart.
+        if (/logout|logged.?out|unpair|conflict|removed/i.test(s.lastError)) s.loggedOut(401);
+        else s.setState('close', 428);
         return;
+      }
       case 'session.status':
         s.setState(mapState(String(data.status || '')));
         if (s.state === 'open' && !s.me?.jid) void this.refresh(s);

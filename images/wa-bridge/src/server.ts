@@ -89,6 +89,7 @@ export class App {
   async remove(name: string): Promise<void> {
     const s = this.sessions.get(name) || this.session(name);
     await s.destroy();
+    s.emit('remove.instance', { instance: name });
     this.sessions.delete(name);
     delete this.d.store.instances[name];
     this.d.store.save();
