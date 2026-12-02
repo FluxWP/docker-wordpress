@@ -1,6 +1,6 @@
 import type { ConnectionState, EvoMessage, EvoMessageRecord, InstanceRow, WebhookEvent, WebhookEventMap } from './contract.ts';
 import { HttpError } from './contract.ts';
-import type { InstanceConfig, Settings, Store } from './config.ts';
+import { autoReadKeys, type InstanceConfig, type Settings, type Store } from './config.ts';
 import type { Backend } from './backend.ts';
 import type { WebhookQueue } from './webhook.ts';
 
@@ -184,6 +184,11 @@ export class Session {
     // groupsIgnore: group chats do not reach WordPress.
     if (conf.settings?.groupsIgnore && JSON.stringify(data).includes('@g.us"') && /^(messages|send\.message|chats|presence)/.test(event)) return;
     this.d.hooks.emit(this.name, conf.webhook, conf.token || '', event, data, this.me?.jid || '');
+    // readMessages / readStatus: mark incoming messages read on the backend (best effort).
+    const keys = autoReadKeys(conf.settings, event, data);
+    if (keys.length && this.state === 'open') {
+      this.need().then((id) => this.backend.read(this, id, keys as never)).catch(() => null);
+    }
   }
 
   /** One backend webhook event → Evolution webhooks. */
