@@ -1,0 +1,72 @@
+# OpenWA + Flux OpenWA bridge: a second WhatsApp provider for FluxWP, separate from Evolution / Flux WPAPI.
+# https://github.com/FluxWP/docker-wordpress/tree/main/images/openwa
+#
+# Coolify: Projects > Add Resource > Docker Compose Empty > paste this file > Save > Deploy.
+#   Coolify generates the secrets below and a domain for the 'bridge' service (port 3000).
+#   The key for WordPress is the bridge's FLX_OPENWA_KEY: Coolify > this resource > Environment Variables >
+#   SERVICE_PASSWORD_64_FLXOPENWA.
+# Plain Docker: put the five SERVICE_* values in a .env next to this file (openssl rand -hex 32 each,
+#   SERVICE_URL_BRIDGE_3000=https://wa2.example.com) and run `docker compose up -d`; publish port 3000
+#   behind your own TLS proxy.
+#
+# WordPress: Flux Mail > Connections > add "WhatsApp · OpenWA": API address = the bridge's domain,
+#   API key = SERVICE_PASSWORD_64_FLXOPENWA, instance = any name (e.g. main). Save, then Connect and scan the QR
+#   (WhatsApp > Linked devices) or use "link with phone number".
+#
+# OpenWA itself publishes no port. Its dashboard is optional: add SERVICE_URL_OPENWA_2785 to the openwa
+# service to give it a domain; sign in with SERVICE_PASSWORD_64_OPENWA.
+
+services:
+  openwa:
+    image: 'ghcr.io/rmyndharis/openwa:0.34'
+    restart: unless-stopped
+    stop_grace_period: 90s
+    shm_size: 1gb
+    volumes:
+      - 'openwa-data:/app/data'
+    environment:
+      - NODE_ENV=production
+      - PORT=2785
+      - TZ=${TZ:-Europe/Istanbul}
+      - HOME=/tmp
+      - API_MASTER_KEY=$SERVICE_PASSWORD_64_OPENWA
+      - API_KEY_PEPPER=$SERVICE_PASSWORD_64_OPENWAPEPPER
+      - DATABASE_TYPE=sqlite
+      - ENGINE_TYPE=${OPENWA_ENGINE:-whatsapp-web.js}
+      - AUTO_START_SESSIONS=true
+      # The bridge receives OpenWA's webhooks on the compose network.
+      - SSRF_ALLOWED_HOSTS=bridge
+      # Media up to 8 MB rides inside the webhook; bigger files are fetched by the bridge.
+      - WEBHOOK_MEDIA_INLINE_MAX_BYTES=8388608
+      - LOG_LEVEL=${OPENWA_LOG_LEVEL:-info}
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://127.0.0.1:2785/api/health/live']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+    security_opt:
+      - no-new-privileges:true
+
+  bridge:
+    image: 'ghcr.io/fluxwp/wordpress:openwa-node22'
+    restart: unless-stopped
+    volumes:
+      - 'bridge-data:/data'
+    environment:
+      - SERVICE_URL_BRIDGE_3000
+      - FLX_OPENWA_PUBLIC_URL=$SERVICE_URL_BRIDGE
+      - FLX_OPENWA_KEY=$SERVICE_PASSWORD_64_FLXOPENWA
+      - OPENWA_URL=http://openwa:2785
+      - OPENWA_API_KEY=$SERVICE_PASSWORD_64_OPENWA
+      - OPENWA_WEBHOOK_SECRET=$SERVICE_PASSWORD_64_OPENWAHOOK
+      - FLX_OPENWA_SELF_URL=http://bridge:3000
+    depends_on:
+      openwa:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  openwa-data:
+  bridge-data:

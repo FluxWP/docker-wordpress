@@ -99,6 +99,10 @@ docker compose up -d
 
 Coolify: paste `coolify/wpapi/docker-compose.yaml` into **Docker Compose Empty**. The image is `ghcr.io/fluxwp/wordpress:wpapi-node22` (built from `FluxWP/whatsapp-api` `main`, rebuilt daily). Baileys uses the unofficial WhatsApp Web protocol, so use a number you can afford to lose and avoid bulk messages.
 
+### OpenWA (second WhatsApp provider)
+
+A backup next to Evolution / Flux WPAPI, with no license key: [OpenWA](https://github.com/rmyndharis/OpenWA) (MIT) plus the `flx-openwa` bridge that speaks Evolution API v2 (`ghcr.io/fluxwp/wordpress:openwa-node22`). Coolify: paste [`images/openwa/docker-compose.yaml`](images/openwa/docker-compose.yaml) into **Docker Compose Empty**, give `bridge` a domain, Deploy; in WordPress add **WhatsApp · OpenWA** with the bridge domain and `SERVICE_PASSWORD_64_FLXOPENWA`. Details and limits: [`images/openwa/README.md`](images/openwa/README.md).
+
 ## Images
 
 The settings live in our images, so the compose files only hold services and environment variables:

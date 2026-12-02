@@ -51,6 +51,14 @@ jobs:
           npm ci --ignore-scripts
           FFMPEG_PATH=/usr/bin/ffmpeg npm test
 
+      - name: OpenWA bridge (types + tests against a fake OpenWA)
+        working-directory: images/openwa
+        run: |
+          npm ci --ignore-scripts
+          npm run typecheck
+          npm test
+          python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" docker-compose.yaml
+
       - name: Flux Setup download script (release signature)
         run: |
           php -l scripts/setup-zip.php
