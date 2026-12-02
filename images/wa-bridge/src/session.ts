@@ -181,6 +181,8 @@ export class Session {
   emit<E extends WebhookEvent>(event: E, data: WebhookEventMap[E]): void {
     const conf = this.conf;
     if (!conf) return;
+    // groupsIgnore: group chats do not reach WordPress.
+    if (conf.settings?.groupsIgnore && JSON.stringify(data).includes('@g.us"') && /^(messages|send\.message|chats|presence)/.test(event)) return;
     this.d.hooks.emit(this.name, conf.webhook, conf.token || '', event, data, this.me?.jid || '');
   }
 
