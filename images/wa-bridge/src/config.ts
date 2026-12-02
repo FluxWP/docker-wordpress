@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import type { WebhookConfig } from './contract.ts';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 /** Evolution API version FluxWP checks against. */
 export const EVOLUTION_COMPAT = '2.3.0';
 
@@ -17,6 +17,35 @@ export interface InstanceConfig {
   sessionId?: string;
   /** Id of the webhook the bridge registered on that session (OpenWA only). */
   hookId?: string;
+  /** Evolution /settings values (rejectCall, msgCall, groupsIgnore, alwaysOnline, readMessages, readStatus, syncFullHistory). */
+  settings?: InstanceSettings;
+}
+
+export interface InstanceSettings {
+  rejectCall: boolean;
+  msgCall: string;
+  groupsIgnore: boolean;
+  alwaysOnline: boolean;
+  readMessages: boolean;
+  readStatus: boolean;
+  syncFullHistory: boolean;
+}
+
+/** Settings the bridge really applies; the others are stored and returned only (WordPress greys them out). */
+export const SETTINGS_APPLIED = ['groupsIgnore'] as const;
+
+export function normalizeSettings(src: Record<string, unknown> | undefined): InstanceSettings {
+  const o = src || {};
+  const b = (k: string) => o[k] === true || o[k] === 'true';
+  return {
+    rejectCall: b('rejectCall'),
+    msgCall: String(o.msgCall || '').slice(0, 500),
+    groupsIgnore: b('groupsIgnore'),
+    alwaysOnline: b('alwaysOnline'),
+    readMessages: b('readMessages'),
+    readStatus: b('readStatus'),
+    syncFullHistory: b('syncFullHistory'),
+  };
 }
 
 export interface Settings {

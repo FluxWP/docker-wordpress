@@ -14,7 +14,7 @@ import type {
   UpdateMessageBody,
 } from './contract.ts';
 import { HttpError } from './contract.ts';
-import { EVOLUTION_COMPAT, VERSION, safeEqual, validName, type Settings, type Store } from './config.ts';
+import { EVOLUTION_COMPAT, SETTINGS_APPLIED, VERSION, normalizeSettings, safeEqual, validName, type Settings, type Store } from './config.ts';
 import { jidUser, mediaKind, sameUser, splitDataUrl, toEvoJid } from './convert.ts';
 import type { Backend, MediaIn, QuotedKey, SentRef } from './backend.ts';
 import { Session } from './session.ts';
@@ -358,6 +358,15 @@ export class App {
       return hookJson(s.conf.webhook);
     });
     this.on('GET', '/webhook/find/:instance', async (c) => hookJson(this.instanceOf(c).conf.webhook));
+
+    /* Instance settings (Evolution /settings): stored, a few applied (SETTINGS_APPLIED) */
+    this.on('GET', '/settings/find/:instance', async (c) => ({ ...normalizeSettings(this.instanceOf(c).conf.settings as Json | undefined), applied: SETTINGS_APPLIED }));
+    this.on('POST', '/settings/set/:instance', async (c) => {
+      const s = this.instanceOf(c);
+      s.conf.settings = normalizeSettings({ ...(s.conf.settings as Json | undefined), ...c.body });
+      this.d.store.save();
+      return { settings: { instanceName: s.name, ...s.conf.settings }, applied: SETTINGS_APPLIED };
+    });
 
     /* Send */
     this.on('POST', '/message/sendText/:instance', async (c) => {
