@@ -1,17 +1,25 @@
 {
-  "name": "flux-qr-scan",
-  "version": "1.0.0",
+  "name": "flux-utilities",
+  "version": "1.2.0",
   "private": true,
-  "description": "Flux QR Scan: reads QR codes from a video or photo (ffmpeg + ZXing). Used by Flux Qurban for partner videos.",
+  "description": "Flux Utilities: small tools for WordPress sites on shared hosting. QR codes from a video or photo (ffmpeg + ZXing); HTML or SVG to PNG/JPEG/WebP and HTML to PDF without a browser (Takumi).",
   "license": "MIT",
   "main": "app.js",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node app.js",
     "test": "node --test"
   },
   "dependencies": {
+    "@fontsource-variable/caveat": "5.3.0",
+    "@fontsource-variable/figtree": "5.3.0",
+    "@fontsource/noto-naskh-arabic": "5.3.0",
+    "@takumi-rs/core": "2.22.1",
     "ffmpeg-static": "5.3.0",
+    "qrcode": "1.5.4",
+    "takumi-pdf": "0.21.3",
     "zxing-wasm": "3.1.8"
   }
 }

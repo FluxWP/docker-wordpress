@@ -1,4 +1,9 @@
-// Flux QR Scan: POST a video or photo, get back the QR texts found in it.
+// Flux Utilities (formerly Flux QR Scan): small tools for WordPress sites on shared hosting, one key.
+//
+//   POST /render/png  HTML or SVG -> PNG / JPEG / WebP     POST /render/pdf  HTML -> PDF   (see render.mjs, README)
+//                body JSON {"html":"...","width":720,"height":0,"scale":2,...}; answer = the file itself
+//
+// QR scan: POST a video or photo, get back the QR texts found in it.
 //
 //   POST /scan   Authorization: Bearer <FLX_SCAN_KEY>
 //                body {"url":"https://site/...","mime":"video/mp4"} (Content-Type application/json): the service
@@ -20,9 +25,11 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { timingSafeEqual } from 'node:crypto';
+import { renderConfig, renderImage, renderPdf, warmUp } from './render.mjs';
 
 const require = createRequire(import.meta.url);
-const VERSION = '1.1.4';
+const VERSION = '1.2.0';
+const FEATURES = ['scan', 'render.png', 'render.pdf'];
 
 export const config = {
   port: Number(process.env.PORT || 3000),
@@ -245,15 +252,77 @@ async function slot(fn) {
   }
 }
 
+// Renders have their own queue: a long video scan never holds up a table image.
+const rs = { busy: 0, done: 0, failed: 0, waiting: [] };
+async function renderSlot(fn) {
+  if (rs.busy >= renderConfig.parallel) await new Promise((r) => rs.waiting.push(r));
+  rs.busy++;
+  try {
+    return await fn();
+  } finally {
+    rs.busy--;
+    rs.waiting.shift()?.();
+  }
+}
+
+/** POST /render/png and /render/pdf: JSON in, the file out. */
+function renderRoute(req, res, kind) {
+  if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method' });
+  if (!keyOk(req.headers.authorization)) return send(res, 401, { ok: false, error: 'key' });
+  const type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (type !== 'application/json') return send(res, 415, { ok: false, error: 'type' });
+  if (Number(req.headers['content-length'] || 0) > renderConfig.maxBytes) return send(res, 413, { ok: false, error: 'too_large' });
+  const chunks = [];
+  let size = 0;
+  let over = false;
+  req.on('data', (c) => {
+    size += c.length;
+    if (size > renderConfig.maxBytes) { over = true; req.destroy(); return; }
+    chunks.push(c);
+  });
+  req.on('close', () => { if (over && !res.headersSent) send(res, 413, { ok: false, error: 'too_large' }); });
+  req.on('end', async () => {
+    if (over) return;
+    const t0 = Date.now();
+    let body;
+    try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { return send(res, 400, { ok: false, error: 'json' }); }
+    if (!body || typeof body !== 'object' || !((typeof body.html === 'string' && body.html.trim()) || (kind === 'png' && typeof body.svg === 'string' && body.svg.trim()))) {
+      return send(res, 400, { ok: false, error: 'html' });
+    }
+    try {
+      const out = await renderSlot(() => (kind === 'pdf' ? renderPdf(body) : renderImage(body)));
+      rs.done++;
+      res.writeHead(200, {
+        'content-type': out.mime,
+        'content-length': out.data.length,
+        'cache-control': 'no-store',
+        'x-render-ms': String(Date.now() - t0),
+        'x-render-width': String(out.opts.viewport?.width || out.opts.width),
+        'x-render-scale': String(out.opts.scale),
+      });
+      res.end(out.data);
+    } catch (e) {
+      rs.failed++;
+      send(res, e?.status || 422, { ok: false, error: e?.status === 504 ? 'timeout' : e?.status === 413 ? 'too_large' : 'render', message: String(e?.message || e).slice(0, 900) });
+    }
+  });
+}
+
 export function handler(req, res) {
   const url = new URL(req.url, 'http://x');
   if (req.method === 'GET' && url.pathname === '/') {
     // The bare address shows only a note; status and counters are on /healthz.
-    return send(res, 200, { ok: true, message: 'Flux QR Scan is an API, not a web page. Status: GET /healthz. Read a file: POST /scan with the key.' });
+    return send(res, 200, { ok: true, message: 'Flux Utilities is an API, not a web page. Status: GET /healthz. With the key: POST /scan, /render/png, /render/pdf.' });
   }
   if (req.method === 'GET' && url.pathname === '/healthz') {
-    return send(res, 200, { ok: true, service: 'flux-qr-scan', version: VERSION, ready: !!config.key, busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts(), threads: Number(config.threads) });
+    // `service` stays flux-qr-scan: sites check it to recognise the service.
+    return send(res, 200, {
+      ok: true, service: 'flux-qr-scan', name: 'Flux Utilities', version: VERSION, features: FEATURES, ready: !!config.key,
+      busy, waiting: waiting.length, parallel: config.parallel, done, failed, maxMb: config.maxBytes / 1048576, defaults: readOpts(), threads: Number(config.threads),
+      render: { busy: rs.busy, waiting: rs.waiting.length, parallel: renderConfig.parallel, done: rs.done, failed: rs.failed, maxMb: renderConfig.maxBytes / 1048576 },
+    });
   }
+  if (url.pathname === '/render/png' || url.pathname === '/render/pdf') return renderRoute(req, res, url.pathname.slice(8));
   if (url.pathname !== '/scan') return send(res, 404, { ok: false, error: 'not_found' });
   if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method' });
   if (!keyOk(req.headers.authorization)) return send(res, 401, { ok: false, error: 'key' });
@@ -319,8 +388,10 @@ export async function sweep(maxAgeMs = 3600000) {
 export function start() {
   void sweep(0);
   setInterval(() => void sweep(), 3600000).unref();
-  if (!config.key) console.warn('FLX_SCAN_KEY is empty: /scan answers 401 until it is set.');
+  if (!config.key) console.warn('FLX_SCAN_KEY is empty: every tool answers 401 until it is set.');
   const server = createServer(handler);
-  server.listen(config.port, () => console.log(`flux-qr-scan on :${config.port}`));
+  server.listen(config.port, () => console.log(`flux-utilities ${VERSION} on :${config.port}`));
+  // Fonts and the render engines load in the background, so the first image doesn't wait for them.
+  warmUp().catch((e) => console.error('render warm-up:', e?.message || e));
   return server;
 }

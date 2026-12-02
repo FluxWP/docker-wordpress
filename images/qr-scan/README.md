@@ -1,6 +1,67 @@
-# Flux QR Scan
+# Flux Utilities
 
-A small HTTP service that reads QR codes from a video or photo. Flux Qurban uses it to find the
+Small tools for WordPress sites on shared hosting (Hostinger and similar), behind one address and one
+key. It grows as sites need more; today:
+
+| Tool | Request | Used by |
+| :-- | :-- | :-- |
+| QR scan | `POST /scan` | Flux Qurban (partner videos) |
+| HTML or SVG → PNG / JPEG / WebP | `POST /render/png` | Flux AI visuals and designs, Flux Chat tables (WhatsApp) |
+| HTML → PDF | `POST /render/pdf` | Any plugin (`flxai_render_pdf()`) |
+
+It was called Flux QR Scan; `/healthz` still answers `"service":"flux-qr-scan"` so existing sites keep
+recognising it, and lists the tools in `features`.
+
+## Render: HTML to image and PDF
+
+No browser: [Takumi](https://takumi.kane.tw) lays the page out (block, inline text with Chromium's line
+breaking, flex, grid, tables, floats, `<style>` and `style=""`, inline SVG) and draws it with a native
+addon (images, ~20 ms for a 10-row table) or WebAssembly (vector PDF with selectable text, pages flow).
+So it runs on Hostinger, where Chromium can't start.
+
+```http
+POST /render/png
+Authorization: Bearer <FLX_SCAN_KEY>
+Content-Type: application/json
+
+{"html":"<h1>Merhaba</h1><p>…</p>","width":720,"height":0,"scale":2,"format":"png"}
+```
+
+The answer is the file itself (`Content-Type: image/png`, headers `X-Render-Ms`, `X-Render-Width`,
+`X-Render-Scale`); an error is JSON `{"ok":false,"error":"render","message":"…"}`.
+
+| Key | Default | Meaning |
+| :-- | :-- | :-- |
+| `html` | | A fragment or a whole document. Scripts are dropped (nothing runs). |
+| `svg` | | Instead of `html` (PNG only): an SVG; its own width is the default width, background transparent. |
+| `width` | `720` (SVG: its width) | Page width in CSS px, 16–4096. Text wraps at this width. |
+| `height` | `0` | 0 = as tall as the content (up to 16384); otherwise a fixed height, overflow cut. |
+| `scale` | `2` | Pixel density 0.5–4. The file is `width × scale` pixels wide; the layout stays at `width`. |
+| `format` | `png` | `png`, `jpeg` or `webp` (`quality` 30–100, default 90). |
+| `background`, `color` | `#ffffff`, `#111111` | Page background and text colour (base style, your CSS wins). |
+| `css` | | Extra stylesheet text. |
+| `lang` | `tr` | Language of the page (hyphenation, line breaking). |
+| `files` | | `{"logo.png":"<base64>","brand.woff2":"<base64>"}`: images used by `src`/`url()` and extra fonts. Nothing is fetched from the network; `data:` URLs work. |
+
+`POST /render/pdf` takes the same `html`, `css`, `files`, `lang`, and:
+
+| Key | Default | Meaning |
+| :-- | :-- | :-- |
+| `size` | `a4` | `a3`, `a4`, `a5`, `b4`, `b5`, `letter`, `legal`, `ledger` or `{"width":…,"height":…}` in CSS px (96 dpi). |
+| `landscape` | `false` | Turn the page. |
+| `margin` | `auto` (≈ 1 cm) | px for all sides or `{"top":…,"right":…,"bottom":…,"left":…}`. |
+| `header`, `footer` | | HTML repeated on every page; `<span class="pageNumber"></span>` / `<span class="totalPages"></span>` get the counters. |
+| `viewport` | | `{"width":1123,"height":794}`: one page of exactly that size (certificate, prayer card) instead of flowing pages; no `height` = as tall as the content. |
+| `title` | | PDF title. |
+
+Fonts: Figtree (default, variable 300–900, italic), Caveat (handwriting) and Noto Naskh Arabic, with
+Latin Extended (Turkish, Latvian …). `data-qr="text"` elements get a QR image (`data-qr-level`,
+`data-qr-color`). Not supported, because no script runs: `data-fit` text shrinking, JavaScript charts
+(send an SVG instead), web fonts or images from URLs (send them in `files`).
+
+## QR scan
+
+The QR scan reads QR codes from a video or photo. Flux Qurban uses it to find the
 share record when a partner sends the Qurban video without typing the code: the QR on the prayer
 PDF is read from the video frames.
 
@@ -42,7 +103,7 @@ temp folder during the request and removed afterwards; leftovers of a killed req
 
 | Variable | Default | Meaning |
 | :-- | :-- | :-- |
-| `FLX_SCAN_KEY` | (empty) | Shared key, required. Use a long random value (`openssl rand -hex 24`). Without it `/scan` answers 401. |
+| `FLX_SCAN_KEY` | (empty) | Shared key for every tool, required. Use a long random value (`openssl rand -hex 24`). Without it every tool answers 401. |
 | `PORT` | `3000` (`80` in Docker) | Port to listen on. |
 | `FLX_SCAN_MAX_MB` | `100` | Largest file accepted. |
 | `FLX_SCAN_SECONDS` | `40` | How much of a video is read. |
@@ -52,6 +113,10 @@ temp folder during the request and removed afterwards; leftovers of a killed req
 | `FLX_SCAN_THREADS` | `1` | ffmpeg threads per step. Shared hosts limit threads per account; with ffmpeg's default (one per CPU) it writes no frames there ("received no packets"). |
 | `FLX_SCAN_TIMEOUT` | `90` | Seconds before ffmpeg is stopped. |
 | `FFMPEG_PATH` | ffmpeg-static | ffmpeg binary. The Docker image sets it to the system ffmpeg. |
+| `FLX_RENDER_PARALLEL` | `2` | Renders at the same time (their own queue: a video scan never holds up an image). |
+| `FLX_RENDER_THREADS` | `2` | Render worker threads (`RAYON_NUM_THREADS`); keep it low on shared hosting. |
+| `FLX_RENDER_TIMEOUT` | `30` | Seconds before a render gives up. |
+| `FLX_RENDER_MAX_MB` | `25` | Largest render request (HTML + files as base64). |
 
 ## Run on Docker
 
@@ -77,12 +142,16 @@ Hostinger stops idle Node apps, so the first video after a quiet period waits a 
 
 ## Connect WordPress
 
-Kurban settings > WhatsApp > **QR service**: the service address (`https://qr.example.org`) and the
+Images and PDF: Flux AI & MCP › Settings › Visual renderer: choose **Flux Utilities**, enter the
+address and the same key, and the default width / height / scale. Flux Chat's order tables and every
+Flux AI visual then go through `/render/png`.
+
+QR scan: Kurban settings > WhatsApp > **QR service**: the service address (`https://qr.example.org`) and the
 same key. When the server has its own `ffmpeg` and `zbarimg`, those are used first and the service is
 only the fallback.
 
 ## Test
 
 ```sh
-npm install && npm test   # makes a short video with a QR code and reads it back
+npm install && npm test   # reads a QR from a short video; renders images and PDFs and checks their size
 ```
