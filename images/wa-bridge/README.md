@@ -1,0 +1,30 @@
+# Flux WhatsApp bridge
+
+`flx-wa-bridge` (image `ghcr.io/fluxwp/wordpress:wa-bridge-node22`, also tagged `openwa-node22`) serves the
+Evolution API v2 subset FluxWP uses in front of a WhatsApp server, so Flux Mail and Flux Chat treat it like
+Evolution. `FLX_BRIDGE_BACKEND` picks the server:
+
+| Backend | Stack | WordPress type |
+| :-- | :-- | :-- |
+| `openwa` (default) | [`images/openwa`](../openwa/README.md): OpenWA (whatsapp-web.js or Baileys) | WhatsApp · OpenWA |
+| `gowa` | [`images/gowa`](../gowa/README.md): GOWA (whatsmeow) | WhatsApp · GOWA |
+
+## Layout
+
+- `src/contract.ts`: the Evolution request, response and webhook shapes (the contract with WordPress).
+- `src/server.ts`, `src/session.ts`, `src/webhook.ts`: routes, auth, instances and the ordered WordPress
+  webhook queue; the same for every backend.
+- `src/backend.ts`: what a backend implements (session lifecycle, its webhooks → Evolution events, messages,
+  chats, groups).
+- `src/openwa/*`, `src/gowa/*`: the typed REST client, the conversions and the backend of each server.
+
+TypeScript with no runtime dependencies; Node 22 runs it directly (`--experimental-strip-types`).
+
+## Development
+
+```bash
+cd images/wa-bridge
+npm ci
+npm run typecheck
+npm test          # fake OpenWA / fake GOWA + fake WordPress, real bridge
+```

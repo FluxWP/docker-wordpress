@@ -1,7 +1,7 @@
 {
-  "name": "flx-openwa",
-  "version": "0.1.0",
-  "description": "Evolution API v2 compatible bridge in front of OpenWA, for FluxWP",
+  "name": "flx-wa-bridge",
+  "version": "0.2.0",
+  "description": "Evolution API v2 compatible bridge in front of OpenWA or GOWA, for FluxWP",
   "private": true,
   "type": "module",
   "license": "MIT",

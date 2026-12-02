@@ -3,49 +3,62 @@ import { join } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import type { WebhookConfig } from './contract.ts';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 /** Evolution API version FluxWP checks against. */
 export const EVOLUTION_COMPAT = '2.3.0';
+
+export type BackendKind = 'openwa' | 'gowa';
 
 export interface InstanceConfig {
   token: string;
   createdAt: number;
   webhook?: WebhookConfig;
-  /** OpenWA session id (uuid) and the webhook registered on it. */
+  /** Session id on the backend (OpenWA: uuid; GOWA: the device id, same as the instance name). */
   sessionId?: string;
-  owaHookId?: string;
+  /** Id of the webhook the bridge registered on that session (OpenWA only). */
+  hookId?: string;
 }
 
 export interface Settings {
   port: number;
+  /** Which WhatsApp server is behind this bridge. */
+  backend: BackendKind;
   /** Global key WordPress sends in the "apikey" header (Evolution's AUTHENTICATION_API_KEY). */
   apiKey: string;
   dataDir: string;
   /** Public address of this bridge, sent as server_url in webhooks. */
   publicUrl: string;
-  /** OpenWA API, e.g. http://openwa:2785. */
-  openwaUrl: string;
-  /** OpenWA admin API key (its API_MASTER_KEY). */
-  openwaKey: string;
-  /** Address OpenWA posts its webhooks to (this bridge, seen from the OpenWA container). */
+  /** Backend API, e.g. http://openwa:2785 or http://gowa:3000. */
+  upstreamUrl: string;
+  /** Backend credential: OpenWA API_MASTER_KEY, or GOWA basic auth "user:password". */
+  upstreamKey: string;
+  /** Address the backend posts its webhooks to (this bridge, seen from the backend container). */
   selfUrl: string;
   /** HMAC secret of those webhooks. */
   hookSecret: string;
   maxMediaMb: number;
 }
 
+/**
+ * FLX_BRIDGE_* names, with the 0.1 FLX_OPENWA_* names still read so existing OpenWA stacks keep working.
+ * Backend settings: OPENWA_URL / OPENWA_API_KEY / OPENWA_WEBHOOK_SECRET or GOWA_URL / GOWA_BASIC_AUTH / GOWA_WEBHOOK_SECRET.
+ */
 export function readSettings(env: NodeJS.ProcessEnv = process.env): Settings {
   const port = Number(env.PORT) || 3000;
+  const pick = (a: string, b: string, d = '') => String(env[a] || env[b] || d);
+  const backend: BackendKind = String(env.FLX_BRIDGE_BACKEND || 'openwa').toLowerCase() === 'gowa' ? 'gowa' : 'openwa';
+  const gowa = backend === 'gowa';
   return {
     port,
-    apiKey: String(env.FLX_OPENWA_KEY || ''),
-    dataDir: String(env.FLX_OPENWA_DATA_DIR || '/data'),
-    publicUrl: String(env.FLX_OPENWA_PUBLIC_URL || ''),
-    openwaUrl: String(env.OPENWA_URL || 'http://openwa:2785'),
-    openwaKey: String(env.OPENWA_API_KEY || ''),
-    selfUrl: String(env.FLX_OPENWA_SELF_URL || `http://bridge:${port}`),
-    hookSecret: String(env.OPENWA_WEBHOOK_SECRET || ''),
-    maxMediaMb: Math.max(1, Number(env.FLX_OPENWA_MAX_MEDIA_MB) || 64),
+    backend,
+    apiKey: pick('FLX_BRIDGE_KEY', 'FLX_OPENWA_KEY'),
+    dataDir: pick('FLX_BRIDGE_DATA_DIR', 'FLX_OPENWA_DATA_DIR', '/data'),
+    publicUrl: pick('FLX_BRIDGE_PUBLIC_URL', 'FLX_OPENWA_PUBLIC_URL'),
+    upstreamUrl: gowa ? String(env.GOWA_URL || 'http://gowa:3000') : String(env.OPENWA_URL || 'http://openwa:2785'),
+    upstreamKey: String((gowa ? env.GOWA_BASIC_AUTH : env.OPENWA_API_KEY) || ''),
+    selfUrl: pick('FLX_BRIDGE_SELF_URL', 'FLX_OPENWA_SELF_URL', `http://bridge:${port}`),
+    hookSecret: String((gowa ? env.GOWA_WEBHOOK_SECRET : env.OPENWA_WEBHOOK_SECRET) || ''),
+    maxMediaMb: Math.max(1, Number(env.FLX_BRIDGE_MAX_MEDIA_MB || env.FLX_OPENWA_MAX_MEDIA_MB) || 64),
   };
 }
 
@@ -60,6 +73,11 @@ export class Store {
     try {
       const j = JSON.parse(readFileSync(this.file, 'utf8')) as { instances?: Record<string, InstanceConfig> };
       this.instances = j.instances && typeof j.instances === 'object' ? j.instances : {};
+      // 0.1 kept the OpenWA webhook id as owaHookId.
+      for (const c of Object.values(this.instances) as Array<InstanceConfig & { owaHookId?: string }>) {
+        if (c.owaHookId && !c.hookId) c.hookId = c.owaHookId;
+        delete c.owaHookId;
+      }
     } catch {
       this.instances = {};
     }

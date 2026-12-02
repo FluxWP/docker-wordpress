@@ -99,9 +99,14 @@ docker compose up -d
 
 Coolify: paste `coolify/wpapi/docker-compose.yaml` into **Docker Compose Empty**. The image is `ghcr.io/fluxwp/wordpress:wpapi-node22` (built from `FluxWP/whatsapp-api` `main`, rebuilt daily). Baileys uses the unofficial WhatsApp Web protocol, so use a number you can afford to lose and avoid bulk messages.
 
-### OpenWA (second WhatsApp provider)
+### OpenWA and GOWA (more WhatsApp providers)
 
-A backup next to Evolution / Flux WPAPI, with no license key: [OpenWA](https://github.com/rmyndharis/OpenWA) (MIT) plus the `flx-openwa` bridge that speaks Evolution API v2 (`ghcr.io/fluxwp/wordpress:openwa-node22`). Coolify: paste [`images/openwa/docker-compose.yaml`](images/openwa/docker-compose.yaml) into **Docker Compose Empty**, give `bridge` a domain, Deploy; in WordPress add **WhatsApp · OpenWA** with the bridge domain and `SERVICE_PASSWORD_64_FLXOPENWA`. Details and limits: [`images/openwa/README.md`](images/openwa/README.md).
+Backups next to Evolution / Flux WPAPI, with no license key, both behind the shared Flux WhatsApp bridge ([`images/wa-bridge`](images/wa-bridge/README.md)) that speaks Evolution API v2:
+
+- **GOWA** (recommended): [go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice) (MIT, whatsmeow, no browser). Compose [`images/gowa/docker-compose.yaml`](images/gowa/docker-compose.yaml), WordPress type **WhatsApp · GOWA**, key `SERVICE_PASSWORD_64_FLXGOWA`. [Details and limits](images/gowa/README.md).
+- **OpenWA**: [OpenWA](https://github.com/rmyndharis/OpenWA) (MIT, whatsapp-web.js or Baileys). Compose [`images/openwa/docker-compose.yaml`](images/openwa/docker-compose.yaml), WordPress type **WhatsApp · OpenWA**, key `SERVICE_PASSWORD_64_FLXOPENWA`. [Details and limits](images/openwa/README.md).
+
+Coolify: paste the compose into **Docker Compose Empty** and Deploy (the `bridge` service gets its domain from Coolify); in WordPress add the connection with the bridge domain and the key.
 
 ## Images
 

@@ -1,5 +1,5 @@
-import type { ContextInfo, EvoMessage, EvoMessageRecord, MessageKey, MessageStatus } from './contract.ts';
-import type { OwaMessage } from './openwa.ts';
+import type { ContextInfo, EvoMessage, EvoMessageRecord, MessageKey, MessageStatus } from '../contract.ts';
+import type { OwaMessage } from './client.ts';
 
 /*
  * OpenWA message objects → Evolution / Baileys shapes, and back.
@@ -168,19 +168,4 @@ export function toRecord(m: OwaMessage, instance: string, base64 = ''): EvoMessa
     instanceId: instance,
     source: 'flx-openwa',
   };
-}
-
-/** Classifies a media argument. Local file paths are refused. */
-export function mediaKind(media: string): 'url' | 'dataurl' | 'base64' | 'invalid' {
-  const s = String(media || '').trim();
-  if (/^https?:\/\//i.test(s)) return 'url';
-  if (/^data:[\w.+-]+\/[\w.+-]+(;[\w=.-]+)*;base64,/i.test(s)) return 'dataurl';
-  if (s.length > 16 && /^[A-Za-z0-9+/=\s]+$/.test(s.slice(0, 4096))) return 'base64';
-  return 'invalid';
-}
-
-/** Data URL → { mime, base64 }. */
-export function splitDataUrl(dataUrl: string): { mime: string; base64: string } {
-  const i = dataUrl.indexOf(',');
-  return { mime: dataUrl.slice(5, i).split(';')[0] || 'application/octet-stream', base64: dataUrl.slice(i + 1) };
 }

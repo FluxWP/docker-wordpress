@@ -1,4 +1,4 @@
-import { HttpError } from './contract.ts';
+import { HttpError } from '../contract.ts';
 
 /*
  * Typed client for the OpenWA REST API (https://github.com/rmyndharis/OpenWA, MIT).
