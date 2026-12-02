@@ -44,7 +44,7 @@ test('the width sets the line wrap: narrower page, taller image', async () => {
 test('SVG input keeps its own width; jpeg and webp', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="80"><rect width="300" height="80" fill="#063762"/><text x="10" y="50" font-size="24" fill="#fff">Şükrü</text></svg>';
   const png = await renderImage({ svg, scale: 2 });
-  assert.equal(pngSize(png.data).w, 600);
+  assert.deepEqual(pngSize(png.data), { w: 600, h: 160 });
   const jpg = await renderImage({ svg, format: 'jpeg' });
   assert.equal(jpg.data.subarray(0, 2).toString('hex'), 'ffd8');
   const webp = await renderImage({ svg, format: 'webp' });

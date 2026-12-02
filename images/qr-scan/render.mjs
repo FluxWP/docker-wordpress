@@ -145,7 +145,9 @@ export async function document(input, o) {
   let html = typeof input.svg === 'string' && input.svg.trim() ? input.svg.trim().replace(/^<\?xml[^>]*>\s*/i, '') : String(input.html || '');
   html = html.replace(/<script\b[\s\S]*?<\/script\s*>/gi, '').replace(/<meta[^>]+http-equiv[^>]*>/gi, '');
   html = await inlineQr(html);
-  const css = `<style>${baseCss(o)}</style>` + (typeof input.css === 'string' && input.css ? `<style>${input.css.replace(/<\/style/gi, '')}</style>` : '');
+  const isSvg = typeof input.svg === 'string' && !!input.svg.trim();
+  // An SVG alone is a block: no line box under it, the image is exactly its height.
+  const css = `<style>${baseCss(o)}${isSvg ? 'body>svg{display:block}' : ''}</style>` + (typeof input.css === 'string' && input.css ? `<style>${input.css.replace(/<\/style/gi, '')}</style>` : '');
   if (/<html[\s>]/i.test(html)) {
     return /<head[^>]*>/i.test(html) ? html.replace(/<head([^>]*)>/i, `<head$1>${css}`) : html.replace(/<html([^>]*)>/i, `<html$1><head>${css}</head>`);
   }
