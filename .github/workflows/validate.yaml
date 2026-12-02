@@ -51,13 +51,13 @@ jobs:
           npm ci --ignore-scripts
           FFMPEG_PATH=/usr/bin/ffmpeg npm test
 
-      - name: OpenWA bridge (types + tests against a fake OpenWA)
-        working-directory: images/openwa
+      - name: WhatsApp bridge (types + tests against a fake OpenWA and a fake GOWA)
+        working-directory: images/wa-bridge
         run: |
           npm ci --ignore-scripts
           npm run typecheck
           npm test
-          python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" docker-compose.yaml
+          for f in ../openwa/docker-compose.yaml ../gowa/docker-compose.yaml; do python3 -c "import sys, yaml; yaml.safe_load(open(sys.argv[1]))" "$f" && echo "ok $f"; done
 
       - name: Flux Setup download script (release signature)
         run: |

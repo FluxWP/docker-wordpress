@@ -1,8 +1,14 @@
 /*
  * The Evolution API v2 subset that FluxWP speaks (Flux Mail, Flux Chat, Flux Social, Flux Chatbot).
  * Same contract as FluxWP/whatsapp-api (flx-wpapi); WordPress treats every "evo" connection type alike,
- * so this file is the single source of the request, response and webhook shapes this bridge returns.
+ * so this file is the single source of the request, response and webhook shapes this bridge returns,
+ * whichever WhatsApp server (backend) sits behind it.
  */
+
+/** "source" of message records and "server" of webhooks: which bridge backend produced them. */
+export type BridgeSource = 'flx-openwa' | 'flx-gowa';
+/** "integration" of instance rows. */
+export type Integration = 'WHATSAPP-OPENWA' | 'WHATSAPP-GOWA';
 
 export type ConnectionState = 'open' | 'connecting' | 'close';
 
@@ -60,7 +66,7 @@ export interface EvoMessageRecord {
   messageType: string;
   messageTimestamp: number;
   instanceId: string;
-  source: 'flx-openwa';
+  source: BridgeSource;
 }
 
 export interface StatusUpdate {
@@ -83,7 +89,7 @@ export interface WebhookEventMap {
 }
 export type WebhookEvent = keyof WebhookEventMap;
 
-/** Events FluxWP subscribes to. CONTACTS_* are accepted but never sent (OpenWA has no contact events). */
+/** Events FluxWP subscribes to. CONTACTS_* are accepted but never sent (neither backend has contact events). */
 export const EVENTS = [
   'MESSAGES_UPSERT',
   'MESSAGES_UPDATE',
@@ -182,13 +188,13 @@ export interface InstanceRow {
   number: string | null;
   profileName: string | null;
   profilePicUrl: string | null;
-  integration: 'WHATSAPP-OPENWA';
+  integration: Integration;
   token: string | null;
   createdAt: string | null;
   updatedAt: string | null;
   disconnectionReasonCode: number | null;
   disconnectionObject: string | null;
-  /** OpenWA engine behind this bridge (whatsapp-web.js or baileys). */
+  /** WhatsApp engine behind this bridge (OpenWA: whatsapp-web.js or baileys; GOWA: whatsmeow). */
   engine: string | null;
 }
 

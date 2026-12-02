@@ -1,10 +1,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { createHmac } from 'node:crypto';
 import type {
   CreateBody,
   EvoMessage,
-  GroupRow,
+  EvoMessageRecord,
   MediaType,
+  MessageKey,
   QrResponse,
   ReactionBody,
   SendAudioBody,
@@ -15,15 +15,16 @@ import type {
 } from './contract.ts';
 import { HttpError } from './contract.ts';
 import { EVOLUTION_COMPAT, VERSION, safeEqual, validName, type Settings, type Store } from './config.ts';
-import { mediaKind, parseMessageId, splitDataUrl, toChatId, toJid, toRecord } from './convert.ts';
-import type { OpenWa, OwaGroupInfo, OwaMessage, OwaSendResult, OwaWebhookBody } from './openwa.ts';
+import { jidUser, mediaKind, sameUser, splitDataUrl, toEvoJid } from './convert.ts';
+import type { Backend, MediaIn, QuotedKey, SentRef } from './backend.ts';
 import { Session } from './session.ts';
 import { hookJson, normalizeHook, type WebhookQueue } from './webhook.ts';
 
 /*
  * Evolution API v2 compatible endpoints, the same set as FluxWP/whatsapp-api (flx-wpapi) plus the few
  * extra ones Flux Chat / Flux Social call (deleteMessageForEveryone, findGroupInfos, sendStatus).
- * Auth: "apikey" header = global key (OPENWA_API_KEY) or that instance's own token.
+ * Auth: "apikey" header = global key (FLX_BRIDGE_KEY) or that instance's own token.
+ * Everything WhatsApp-side goes through the Backend (OpenWA or GOWA).
  */
 
 type Json = Record<string, unknown>;
@@ -50,13 +51,12 @@ export interface AppDeps {
   settings: Settings;
   store: Store;
   hooks: WebhookQueue;
-  owa: OpenWa;
+  backend: Backend;
 }
 
 export class App {
   sessions = new Map<string, Session>();
   private routes: Route[] = [];
-  engine = '';
   private d: AppDeps;
 
   constructor(deps: AppDeps) {
@@ -73,7 +73,7 @@ export class App {
   session(name: string): Session {
     let s = this.sessions.get(name);
     if (!s) {
-      s = new Session(name, { ...this.d, engine: () => this.engine });
+      s = new Session(name, this.d);
       this.sessions.set(name, s);
     }
     return s;
@@ -94,20 +94,21 @@ export class App {
     this.d.store.save();
   }
 
-  /** Reads the OpenWA engine and re-registers the webhooks of saved instances (OpenWA may have been reset). */
+  get backend(): Backend {
+    return this.d.backend;
+  }
+
+  get engine(): string {
+    return this.d.backend.engine();
+  }
+
+  /** Waits for the backend, then re-registers the webhooks of saved instances (the backend may have been reset). */
   async boot(): Promise<void> {
-    for (let n = 0; n < 60; n++) {
-      try {
-        this.engine = (await this.d.owa.engine()).engineType || '';
-        break;
-      } catch {
-        await new Promise((ok) => setTimeout(ok, 2000));
-      }
-    }
+    await this.backend.boot();
     for (const name of Object.keys(this.d.store.instances)) {
       const s = this.session(name);
-      await s.ensureHook().catch((e: Error) => console.warn(`[${name}] OpenWA webhook: ${e.message}`));
-      await s.refresh();
+      await s.ensureHook().catch((e: Error) => console.warn(`[${name}] ${this.backend.kind} webhook: ${e.message}`));
+      await s.refresh().catch(() => null);
     }
   }
 
@@ -187,35 +188,36 @@ export class App {
 
   /* ---------- helpers ---------- */
 
-  private async typing(id: string, chat: string, ms: number, state: 'typing' | 'recording' = 'typing'): Promise<void> {
+  private async typing(s: Session, id: string, chat: string, ms: number, state: 'typing' | 'recording' = 'typing'): Promise<void> {
     const delay = Math.min(Math.max(0, Number(ms) || 0), 20000);
     if (!delay || chat.endsWith('@g.us')) return;
-    await this.d.owa.typing(id, chat, state).catch(() => null);
+    await this.backend.typing(s, id, chat, state).catch(() => null);
     await new Promise((ok) => setTimeout(ok, delay));
-    await this.d.owa.typing(id, chat, 'paused').catch(() => null);
+    await this.backend.typing(s, id, chat, 'paused').catch(() => null);
   }
 
-  /** Turns an OpenWA send failure into the Evolution error FluxWP understands ("exists":false for a number without WhatsApp). */
-  private async sendError(id: string, chat: string, e: unknown): Promise<never> {
+  /** Turns a send failure into the Evolution error FluxWP understands ("exists":false for a number without WhatsApp). */
+  private async sendError(s: Session, id: string, chat: string, e: unknown): Promise<never> {
     const err = e as HttpError;
-    if (!chat.endsWith('@g.us') && (!err.status || err.status < 500 || err.status === 502)) {
-      const st = await this.d.owa.check(id, chat.split('@')[0]).catch(() => null);
+    // OpenWA answers 400, GOWA 500 for a number without WhatsApp; only an unreachable backend (502 from the client) is skipped.
+    if (!chat.endsWith('@g.us') && !/not reachable/.test(String(err?.message || ''))) {
+      const st = await this.backend.check(s, id, jidUser(chat)).catch(() => null);
       if (st && st.exists === false) {
         const x = new HttpError(400, 'exists false') as HttpError & { response: unknown };
-        x.response = [{ exists: false, jid: toJid(chat), number: chat.split('@')[0] }];
+        x.response = [{ exists: false, jid: chat, number: jidUser(chat) }];
         throw x;
       }
     }
     throw err instanceof HttpError ? err : new HttpError(500, String((e as Error)?.message || e));
   }
 
-  private quotedId(s: Session, q: SendTextBody['quoted']): string | undefined {
+  private quoted(q: SendTextBody['quoted'], chat: string): QuotedKey | undefined {
     const k = q?.key;
-    return k?.id ? s.resolveId({ ...k, id: k.id }) : undefined;
+    return k?.id ? { ...k, id: k.id, remoteJid: k.remoteJid ? toEvoJid(k.remoteJid) : chat } : undefined;
   }
 
-  /** Evolution media argument → OpenWA { url | base64, mimetype }. URLs go to OpenWA as they are (it fetches them through its SSRF guard). */
-  private mediaInput(media: string, mime: string): { url?: string; base64?: string; mimetype?: string } {
+  /** Evolution media argument → { url | base64, mimetype }. URLs go to the backend as they are (it fetches them through its own SSRF guard). */
+  private mediaInput(media: string, mime: string): MediaIn {
     switch (mediaKind(media)) {
       case 'url':
         return { url: media.trim(), mimetype: mime || undefined };
@@ -230,49 +232,68 @@ export class App {
     }
   }
 
+  /** Answer of a send route; send.message comes from the backend's echo or, without one, from here. */
+  private sent(s: Session, chat: string, ref: SentRef, message: EvoMessage, messageType: string): EvoMessageRecord {
+    const keyId = this.backend.keyId(ref.id);
+    s.remember(keyId, ref.id);
+    const rec = s.sentRecord({ remoteJid: chat, id: keyId }, message, messageType, ref.timestamp);
+    if (this.backend.echoesSends) s.markSent(keyId);
+    else s.emit('send.message', rec);
+    return rec;
+  }
+
+  private key(k: { remoteJid?: string; id?: string; fromMe?: boolean; participant?: string }, chat = ''): MessageKey {
+    return { remoteJid: toEvoJid(k.remoteJid || chat), fromMe: k.fromMe !== false, id: String(k.id || ''), participant: k.participant ? toEvoJid(k.participant) : undefined };
+  }
+
   /* ---------- routes ---------- */
 
   private register(): void {
+    const b = this.backend;
+    const client = `flx-${b.kind}`;
     this.on('GET', '/', async () => ({
       status: 200,
-      message: 'Welcome to the Evolution API compatible flx-openwa',
+      message: `Welcome to the Evolution API compatible ${client}`,
       version: EVOLUTION_COMPAT,
-      clientName: 'flx-openwa',
-      flxopenwa: VERSION,
+      clientName: client,
+      flxbridge: VERSION,
+      backend: b.kind,
     }), { open: true });
-    this.on('GET', '/healthz', async () => ({ ok: true, engine: this.engine || null }), { open: true });
+    this.on('GET', '/healthz', async () => ({ ok: true, backend: b.kind, engine: b.engine() || null }), { open: true });
 
-    /* OpenWA → bridge: signed webhook, re-emitted to WordPress in Evolution format. */
-    this.on('POST', '/openwa/events', async (c) => {
-      const sig = String(c.req.headers['x-openwa-signature'] || '');
-      const want = 'sha256=' + createHmac('sha256', this.d.settings.hookSecret).update(c.raw).digest('hex');
-      if (!this.d.settings.hookSecret || !safeEqual(sig, want)) throw new HttpError(401, 'Bad signature');
-      const b = c.body as unknown as OwaWebhookBody;
-      if (b.event === 'test') return { ok: true };
-      const s = [...this.sessions.values()].find((x) => x.conf?.sessionId === b.sessionId);
-      if (s) await s.onEvent(String(b.event), (b.data || {}) as Record<string, unknown>);
+    /* Backend → bridge: signed webhook, re-emitted to WordPress in Evolution format. */
+    this.on('POST', b.hookPath, async (c) => {
+      if (!this.d.settings.hookSecret || !b.verify(c.req.headers, c.raw)) throw new HttpError(401, 'Bad signature');
+      const ev = b.parse(c.body);
+      if (!ev) return { ok: true };
+      const list = [...this.sessions.values()];
+      const s =
+        list.find((x) => !!ev.sessionId && x.conf?.sessionId === ev.sessionId) ||
+        list.find((x) => !!ev.sessionId && x.name === ev.sessionId) ||
+        list.find((x) => !!ev.jid && sameUser(x.me?.jid || '', ev.jid));
+      if (s) await s.onEvent(ev.event, ev.data);
       return { ok: true };
     }, { open: true, large: true });
 
     /* Instance */
     this.on('POST', '/instance/create', async (c) => {
       if (!c.global) throw new HttpError(401, 'Unauthorized');
-      const b = c.body as CreateBody;
-      const name = String(b.instanceName || '').trim();
+      const body = c.body as CreateBody;
+      const name = String(body.instanceName || '').trim();
       if (this.exists(name)) throw new HttpError(403, `This name "${name}" is already in use.`);
-      const s = this.create(name, b.token || '');
-      if (b.webhook?.url) {
-        s.conf.webhook = normalizeHook(b.webhook as Json);
+      const s = this.create(name, body.token || '');
+      if (body.webhook?.url) {
+        s.conf.webhook = normalizeHook(body.webhook as Json);
         this.d.store.save();
       }
       await s.sid();
       let qrcode: QrResponse | undefined;
-      if (b.qrcode) {
-        await s.connect(b.number || '');
+      if (body.qrcode) {
+        await s.connect(body.number || '');
         qrcode = { pairingCode: s.pairingCode || null, code: '', base64: s.qr, count: 1 };
       }
       return {
-        instance: { instanceName: s.name, instanceId: s.name, integration: 'WHATSAPP-OPENWA', status: s.state },
+        instance: { instanceName: s.name, instanceId: s.name, integration: b.integration, status: s.state },
         hash: s.conf.token || this.d.settings.apiKey,
         webhook: hookJson(s.conf.webhook),
         qrcode,
@@ -286,7 +307,7 @@ export class App {
       const out = [];
       for (const n of names) {
         const s = this.session(n);
-        await s.refresh();
+        await s.refresh().catch(() => null);
         out.push(s.row());
       }
       return out;
@@ -301,7 +322,7 @@ export class App {
 
     this.on('GET', '/instance/connectionState/:instance', async (c) => {
       const s = this.instanceOf(c);
-      await s.refresh();
+      await s.refresh().catch(() => null);
       return { instance: { instanceName: s.name, state: s.state } };
     });
 
@@ -332,92 +353,86 @@ export class App {
       if (w.url && !/^https?:\/\//i.test(String(w.url))) throw new HttpError(400, 'Invalid url');
       s.conf.webhook = normalizeHook(w);
       this.d.store.save();
-      await s.ensureHook().catch((e: Error) => console.warn(`[${s.name}] OpenWA webhook: ${e.message}`));
+      await s.ensureHook().catch((e: Error) => console.warn(`[${s.name}] ${b.kind} webhook: ${e.message}`));
       return hookJson(s.conf.webhook);
     });
     this.on('GET', '/webhook/find/:instance', async (c) => hookJson(this.instanceOf(c).conf.webhook));
 
     /* Send */
     this.on('POST', '/message/sendText/:instance', async (c) => {
-      const b = c.body as unknown as SendTextBody;
+      const body = c.body as unknown as SendTextBody;
       const s = this.instanceOf(c);
       const id = await s.need();
-      const chat = toChatId(String(b.number || ''));
-      const text = String(b.text ?? '');
+      const chat = toEvoJid(String(body.number || ''));
+      const text = String(body.text ?? '');
       if (!chat || !text) throw new HttpError(400, 'number and text required');
-      await this.typing(id, chat, Number(b.delay) || 0);
-      const mentions = (b.mentioned || []).map((n) => toChatId(String(n))).filter(Boolean);
-      let r: OwaSendResult;
+      await this.typing(s, id, chat, Number(body.delay) || 0);
+      const mentions = (body.mentioned || []).map((n) => toEvoJid(String(n))).filter(Boolean);
+      let r: SentRef;
       try {
-        r = await this.d.owa.sendText(id, {
-          chatId: chat,
-          text,
-          mentions: mentions.length ? mentions : undefined,
-          linkPreview: b.linkPreview !== false,
-          quotedMessageId: this.quotedId(s, b.quoted),
-        });
+        r = await b.sendText(s, id, { chat, text, mentions, linkPreview: body.linkPreview !== false, quoted: this.quoted(body.quoted, chat) });
       } catch (e) {
-        return this.sendError(id, chat, e);
+        return this.sendError(s, id, chat, e);
       }
-      return s.sentRecord(r.messageId, chat, { conversation: text }, 'conversation', r.timestamp);
+      return this.sent(s, chat, r, { conversation: text }, 'conversation');
     }, { large: true });
 
     this.on('POST', '/message/sendMedia/:instance', async (c) => {
-      const b = c.body as unknown as SendMediaBody;
+      const body = c.body as unknown as SendMediaBody;
       const s = this.instanceOf(c);
       const id = await s.need();
-      const chat = toChatId(String(b.number || ''));
+      const chat = toEvoJid(String(body.number || ''));
       if (!chat) throw new HttpError(400, 'number required');
-      const type: MediaType = (['image', 'video', 'audio', 'document'] as const).includes(b.mediatype as MediaType) ? (b.mediatype as MediaType) : 'document';
-      const input = this.mediaInput(String(b.media || ''), String(b.mimetype || ''));
-      const fileName = String(b.fileName || '') || undefined;
-      const caption = type === 'audio' ? undefined : String(b.caption || '') || undefined;
-      await this.typing(id, chat, Number(b.delay) || 0);
-      let r: OwaSendResult;
+      const type: MediaType = (['image', 'video', 'audio', 'document'] as const).includes(body.mediatype as MediaType) ? (body.mediatype as MediaType) : 'document';
+      const media = this.mediaInput(String(body.media || ''), String(body.mimetype || ''));
+      const fileName = String(body.fileName || '') || undefined;
+      const caption = type === 'audio' ? undefined : String(body.caption || '') || undefined;
+      await this.typing(s, id, chat, Number(body.delay) || 0);
+      let r: SentRef;
       try {
-        r = await this.d.owa.sendMedia(id, type, { chatId: chat, ...input, filename: fileName, caption, quotedMessageId: this.quotedId(s, b.quoted) });
+        r = await b.sendMedia(s, id, { chat, type, media, caption, fileName, quoted: this.quoted(body.quoted, chat) });
       } catch (e) {
-        return this.sendError(id, chat, e);
+        return this.sendError(s, id, chat, e);
       }
       const field = `${type}Message` as 'imageMessage' | 'videoMessage' | 'audioMessage' | 'documentMessage';
-      const msg: EvoMessage = { [field]: { caption, mimetype: input.mimetype, fileName } };
-      return s.sentRecord(r.messageId, chat, msg, field, r.timestamp);
+      const msg: EvoMessage = { [field]: { caption, mimetype: media.mimetype, fileName } };
+      return this.sent(s, chat, r, msg, field);
     }, { large: true });
 
     this.on('POST', '/message/sendWhatsAppAudio/:instance', async (c) => {
-      const b = c.body as unknown as SendAudioBody;
+      const body = c.body as unknown as SendAudioBody;
       const s = this.instanceOf(c);
       const id = await s.need();
-      const chat = toChatId(String(b.number || ''));
+      const chat = toEvoJid(String(body.number || ''));
       if (!chat) throw new HttpError(400, 'number required');
-      const input = this.mediaInput(String(b.audio || ''), '');
-      await this.typing(id, chat, Number(b.delay) || 0, 'recording');
-      let r: OwaSendResult;
+      const media = this.mediaInput(String(body.audio || ''), '');
+      await this.typing(s, id, chat, Number(body.delay) || 0, 'recording');
+      let r: SentRef;
       try {
-        r = await this.d.owa.sendMedia(id, 'audio', { chatId: chat, ...input, ptt: true, quotedMessageId: this.quotedId(s, b.quoted) });
+        r = await b.sendMedia(s, id, { chat, type: 'audio', media, ptt: true, quoted: this.quoted(body.quoted, chat) });
       } catch (e) {
-        return this.sendError(id, chat, e);
+        return this.sendError(s, id, chat, e);
       }
-      return s.sentRecord(r.messageId, chat, { audioMessage: { ptt: true, mimetype: 'audio/ogg; codecs=opus' } }, 'audioMessage', r.timestamp);
+      return this.sent(s, chat, r, { audioMessage: { ptt: true, mimetype: 'audio/ogg; codecs=opus' } }, 'audioMessage');
     }, { large: true });
 
     this.on('POST', '/message/sendReaction/:instance', async (c) => {
-      const b = c.body as unknown as ReactionBody;
+      const body = c.body as unknown as ReactionBody;
       const s = this.instanceOf(c);
       const id = await s.need();
-      if (!b.key?.id || !b.key?.remoteJid) throw new HttpError(400, 'key.remoteJid and key.id required');
-      await this.d.owa.react(id, { chatId: toChatId(b.key.remoteJid), messageId: s.resolveId(b.key), emoji: String(b.reaction ?? '') });
-      return { key: { ...b.key, fromMe: true }, message: { reactionMessage: { key: b.key, text: String(b.reaction ?? '') } }, status: 'PENDING' };
+      if (!body.key?.id || !body.key?.remoteJid) throw new HttpError(400, 'key.remoteJid and key.id required');
+      await b.react(s, id, this.key(body.key), String(body.reaction ?? ''));
+      return { key: { ...body.key, fromMe: true }, message: { reactionMessage: { key: body.key, text: String(body.reaction ?? '') } }, status: 'PENDING' };
     });
 
     this.on('POST', '/message/sendStatus/:instance', async (c) => {
-      const b = c.body as unknown as SendStatusBody;
-      const id = await this.instanceOf(c).need();
-      let r: { statusId: string };
-      if (b.type === 'text') r = await this.d.owa.statusText(id, { text: String(b.content || ''), backgroundColor: b.backgroundColor, font: b.font });
-      else if (b.type === 'image' || b.type === 'video') r = await this.d.owa.statusMedia(id, b.type, this.mediaInput(String(b.content || ''), ''), b.caption);
-      else throw new HttpError(400, 'OpenWA status supports text, image and video');
-      return { status: 'PENDING', key: { remoteJid: 'status@broadcast', fromMe: true, id: parseMessageId(r.statusId).id } };
+      const body = c.body as unknown as SendStatusBody;
+      const s = this.instanceOf(c);
+      const id = await s.need();
+      if (!['text', 'image', 'video', 'audio'].includes(body.type)) throw new HttpError(400, 'type must be text, image, video or audio');
+      const media = body.type === 'text' ? undefined : this.mediaInput(String(body.content || ''), '');
+      const sid = await b.sendStatus(s, id, body, media);
+      return { status: 'PENDING', key: { remoteJid: 'status@broadcast', fromMe: true, id: b.keyId(sid) } };
     }, { large: true });
 
     /* Chat */
@@ -425,43 +440,41 @@ export class App {
       const s = this.instanceOf(c);
       const id = await s.need();
       const keys = (Array.isArray(c.body.readMessages) ? c.body.readMessages : []) as Array<{ remoteJid?: string; id?: string; fromMe?: boolean; participant?: string }>;
-      const byChat = new Map<string, string[]>();
-      for (const k of keys) {
-        const chat = toChatId(String(k?.remoteJid || ''));
-        if (!chat || !k.id) continue;
-        byChat.set(chat, [...(byChat.get(chat) || []), s.resolveId({ ...k, id: k.id })]);
-      }
-      for (const [chat, ids] of byChat) await this.d.owa.read(id, chat, ids).catch(() => null);
+      const list = keys.filter((k) => k?.id && k?.remoteJid).map((k) => ({ ...this.key(k), fromMe: !!k.fromMe }));
+      if (list.length) await b.read(s, id, list).catch(() => null);
       return { message: 'Read messages', read: 'success' };
     });
 
     this.on('POST', '/chat/sendPresence/:instance', async (c) => {
-      const id = await this.instanceOf(c).need();
-      const chat = toChatId(String(c.body.number || ''));
+      const s = this.instanceOf(c);
+      const id = await s.need();
+      const chat = toEvoJid(String(c.body.number || ''));
       const presence = String(c.body.presence || 'composing');
       if (presence === 'composing' || presence === 'recording') {
-        await this.typing(id, chat, Math.min(Number(c.body.delay) || 0, 60000), presence === 'recording' ? 'recording' : 'typing');
+        await this.typing(s, id, chat, Math.min(Number(c.body.delay) || 0, 60000), presence === 'recording' ? 'recording' : 'typing');
       } else if (presence === 'paused') {
-        await this.d.owa.typing(id, chat, 'paused').catch(() => null);
+        await b.typing(s, id, chat, 'paused').catch(() => null);
       }
       return { presence };
     });
 
     this.on('POST', '/chat/fetchProfilePictureUrl/:instance', async (c) => {
-      const id = await this.instanceOf(c).need();
-      const chat = toChatId(String(c.body.number || ''));
-      const r = await this.d.owa.picture(id, chat).catch(() => null);
-      return { wuid: toJid(chat), profilePictureUrl: r?.url || null };
+      const s = this.instanceOf(c);
+      const id = await s.need();
+      const jid = toEvoJid(String(c.body.number || ''));
+      const url = await b.picture(s, id, jid).catch(() => null);
+      return { wuid: jid, profilePictureUrl: url || null };
     });
 
     this.on('POST', '/chat/whatsappNumbers/:instance', async (c) => {
-      const id = await this.instanceOf(c).need();
+      const s = this.instanceOf(c);
+      const id = await s.need();
       const nums = (Array.isArray(c.body.numbers) ? c.body.numbers : []).map(String).slice(0, 200);
       const out = [];
       for (const n of nums) {
-        const digits = n.includes('@') ? n.split('@')[0] : n.replace(/\D/g, '');
-        const st = await this.d.owa.check(id, digits).catch(() => null);
-        out.push({ exists: !!st?.exists, jid: toJid(st?.whatsappId || toChatId(n)), number: n });
+        const digits = n.includes('@') ? jidUser(n) : n.replace(/\D/g, '');
+        const st = await b.check(s, id, digits).catch(() => null);
+        out.push({ exists: !!st?.exists, jid: st?.jid || toEvoJid(n), number: n });
       }
       return out;
     });
@@ -469,38 +482,35 @@ export class App {
     this.on('POST', '/chat/getBase64FromMediaMessage/:instance', async (c) => {
       const s = this.instanceOf(c);
       const id = await s.need();
-      const key = ((c.body.message as Json)?.key || {}) as { id?: string; remoteJid?: string; fromMe?: boolean; participant?: string };
-      if (!key.id) throw new HttpError(400, 'message.key.id required');
-      const full = s.resolveId({ ...key, id: key.id });
-      const chat = toChatId(key.remoteJid || '') || toChatId(parseMessageId(full).remoteJid);
-      if (!chat) throw new HttpError(400, 'message.key.remoteJid required');
-      const buf = await this.d.owa.media(id, chat, full);
+      const k = ((c.body.message as Json)?.key || {}) as { id?: string; remoteJid?: string; fromMe?: boolean; participant?: string };
+      if (!k.id) throw new HttpError(400, 'message.key.id required');
+      const out = await b.media(s, id, { ...this.key(k), fromMe: !!k.fromMe });
       const msg = (c.body.message || {}) as { message?: EvoMessage; messageType?: string };
       const inner = msg.message || {};
       const m = inner.imageMessage || inner.videoMessage || inner.audioMessage || inner.documentMessage || inner.stickerMessage || {};
       return {
         mediaType: msg.messageType || '',
-        fileName: m.fileName || '',
-        size: { fileLength: buf.length },
-        mimetype: m.mimetype || 'application/octet-stream',
-        base64: buf.toString('base64'),
+        fileName: m.fileName || out.fileName || '',
+        size: { fileLength: out.data.length },
+        mimetype: m.mimetype || out.mimetype || 'application/octet-stream',
+        base64: out.data.toString('base64'),
       };
     });
 
     this.on('POST', '/chat/findChats/:instance', async (c) => {
       const s = this.instanceOf(c);
       const id = await s.need();
-      const chats = await this.d.owa.chats(id);
+      const chats = await b.chats(s, id, 500);
       return chats
-        .filter((ch) => ch.id !== 'status@broadcast')
-        .sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0))
+        .filter((ch) => ch.jid && ch.jid !== 'status@broadcast')
+        .sort((x, y) => y.timestamp - x.timestamp)
         .map((ch) => ({
-          id: toJid(ch.id),
-          remoteJid: toJid(ch.id),
+          id: ch.jid,
+          remoteJid: ch.jid,
           pushName: ch.name || null,
           profilePicUrl: null,
-          updatedAt: new Date((Number(ch.timestamp) || 0) * 1000).toISOString(),
-          unreadCount: Number(ch.unreadCount) || 0,
+          updatedAt: new Date((ch.timestamp || 0) * 1000).toISOString(),
+          unreadCount: ch.unread || 0,
           instanceId: s.name,
         }));
     });
@@ -512,93 +522,66 @@ export class App {
       const limit = Math.max(1, Math.min(500, Number(c.body.offset) || 50));
       const page = Math.max(1, Number(c.body.page) || 1);
       const jid = String(where.key?.remoteJid || '');
-      const chats = jid
-        ? [toChatId(jid)]
-        : (await this.d.owa.chats(id, 30)).filter((ch) => ch.id !== 'status@broadcast').map((ch) => ch.id);
-      let list: OwaMessage[] = [];
-      for (const chat of chats) {
-        const msgs = await this.d.owa.history(id, chat, Math.min(1000, page * limit)).catch(() => [] as OwaMessage[]);
-        list = list.concat(msgs);
-      }
-      list.sort((a, b) => (Number(b.timestamp) || 0) - (Number(a.timestamp) || 0));
-      for (const m of list) s.remember(String(m.id));
-      const records = list.slice((page - 1) * limit, page * limit).map((m) => toRecord(m, s.name));
+      const chats = jid ? [toEvoJid(jid)] : (await b.chats(s, id, 30)).filter((ch) => ch.jid !== 'status@broadcast').map((ch) => ch.jid);
+      let list: EvoMessageRecord[] = [];
+      for (const chat of chats) list = list.concat(await b.history(s, id, chat, Math.min(1000, page * limit)).catch(() => [] as EvoMessageRecord[]));
+      list.sort((x, y) => y.messageTimestamp - x.messageTimestamp);
+      const records = list.slice((page - 1) * limit, page * limit);
       return { messages: { total: list.length, pages: Math.ceil(list.length / limit), currentPage: page, records } };
     });
 
     this.on('POST', '/chat/updateMessage/:instance', async (c) => {
-      const b = c.body as unknown as UpdateMessageBody;
+      const body = c.body as unknown as UpdateMessageBody;
       const s = this.instanceOf(c);
       const id = await s.need();
-      if (!b.key?.id) throw new HttpError(400, 'key.id required');
-      const remoteJid = b.key.remoteJid || toJid(toChatId(String(b.number || '')));
-      const full = s.resolveId({ ...b.key, remoteJid, fromMe: b.key.fromMe !== false });
-      await this.d.owa.edit(id, { chatId: toChatId(remoteJid), messageId: full, body: String(b.text ?? '') });
-      const key = { ...parseMessageId(full), remoteJid, fromMe: true };
-      return { key, message: { protocolMessage: { type: 'MESSAGE_EDIT', key, editedMessage: { conversation: String(b.text ?? '') } } }, status: 'PENDING' };
+      if (!body.key?.id) throw new HttpError(400, 'key.id required');
+      const key = { ...this.key(body.key, String(body.number || '')), fromMe: true };
+      const text = String(body.text ?? '');
+      await b.edit(s, id, key, text);
+      return { key, message: { protocolMessage: { type: 'MESSAGE_EDIT', key, editedMessage: { conversation: text } } }, status: 'PENDING' };
     });
 
     this.on('DELETE', '/chat/deleteMessageForEveryone/:instance', async (c) => {
       const s = this.instanceOf(c);
       const id = await s.need();
-      const b = c.body as { id?: string; remoteJid?: string; fromMe?: boolean; participant?: string };
-      if (!b.id || !b.remoteJid) throw new HttpError(400, 'id and remoteJid required');
-      const full = s.resolveId({ id: b.id, remoteJid: b.remoteJid, fromMe: b.fromMe !== false, participant: b.participant });
-      const r = await this.d.owa.del(id, { chatId: toChatId(b.remoteJid), messageId: full, forEveryone: true });
-      if (!r.success) throw new HttpError(400, 'Message was not deleted');
-      return { key: { ...parseMessageId(full), remoteJid: b.remoteJid }, status: 'SUCCESS' };
+      const k = c.body as { id?: string; remoteJid?: string; fromMe?: boolean; participant?: string };
+      if (!k.id || !k.remoteJid) throw new HttpError(400, 'id and remoteJid required');
+      const key = this.key(k);
+      await b.revoke(s, id, key);
+      return { key, status: 'SUCCESS' };
     });
 
     /* Groups */
-    const groupRow = (g: OwaGroupInfo | { id: string; name: string }, withP: boolean): GroupRow => {
-      const info = g as Partial<OwaGroupInfo>;
-      const parts = info.participants || [];
-      return {
-        id: g.id,
-        subject: g.name || '',
-        subjectOwner: info.owner ? toJid(info.owner) : null,
-        size: parts.length,
-        creation: info.createdAt || null,
-        desc: info.description || null,
-        announce: !!(info.announce ?? info.isAnnounce),
-        restrict: !!info.locked,
-        ...(withP ? { participants: parts.map((p) => ({ id: toJid(p.id), admin: p.isSuperAdmin ? ('superadmin' as const) : p.isAdmin ? ('admin' as const) : null })) } : {}),
-      };
-    };
-
     this.on('GET', '/group/fetchAllGroups/:instance', async (c) => {
-      const id = await this.instanceOf(c).need();
-      const withP = c.query.get('getParticipants') === 'true';
-      const list = await this.d.owa.groups(id);
-      const out: GroupRow[] = [];
-      for (const g of list) {
-        // Member counts and the announce flag come from the group's own route.
-        const info = await this.d.owa.group(id, g.id).catch(() => null);
-        out.push(groupRow(info || g, withP));
-      }
-      return out;
+      const s = this.instanceOf(c);
+      const id = await s.need();
+      return b.groups(s, id, c.query.get('getParticipants') === 'true');
     });
 
     this.on('GET', '/group/findGroupInfos/:instance', async (c) => {
-      const id = await this.instanceOf(c).need();
+      const s = this.instanceOf(c);
+      const id = await s.need();
       const gid = String(c.query.get('groupJid') || '');
       if (!gid.endsWith('@g.us')) throw new HttpError(400, 'groupJid required');
-      return groupRow(await this.d.owa.group(id, gid), true);
+      return b.group(s, id, gid);
     });
 
     /* Bridge status (not Evolution) */
-    this.on('GET', '/flxo/status', async (c) => {
+    const status: Handler = async (c) => {
       if (!c.global) throw new HttpError(401, 'Unauthorized');
       return {
         version: VERSION,
-        engine: this.engine || null,
+        backend: b.kind,
+        engine: b.engine() || null,
         instances: Object.keys(this.d.store.instances).map((n) => ({
           ...this.session(n).row(),
           webhookPending: this.d.hooks.pending(n),
           webhookLast: this.d.hooks.lastDelivery(n),
         })),
       };
-    });
+    };
+    this.on('GET', '/flxb/status', status);
+    this.on('GET', '/flxo/status', status);
   }
 }
 

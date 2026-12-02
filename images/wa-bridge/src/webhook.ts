@@ -38,11 +38,13 @@ export class WebhookQueue {
   private fetcher: Fetcher;
   private publicUrl: string;
   private retryMs: number;
+  private server: string;
 
-  constructor(opts: { fetcher?: Fetcher; publicUrl?: string; retryMs?: number } = {}) {
+  constructor(opts: { fetcher?: Fetcher; publicUrl?: string; retryMs?: number; server?: string } = {}) {
     this.fetcher = opts.fetcher || ((url, init) => fetch(url, init));
     this.publicUrl = opts.publicUrl || '';
     this.retryMs = opts.retryMs ?? 2000;
+    this.server = opts.server || 'flx-openwa';
   }
 
   emit<E extends WebhookEvent>(instance: string, hook: WebhookConfig | undefined, token: string, event: E, data: WebhookEventMap[E], sender = ''): void {
@@ -58,7 +60,7 @@ export class WebhookQueue {
       sender,
       server_url: this.publicUrl,
       apikey: token,
-      server: 'flx-openwa',
+      server: this.server,
       version: EVOLUTION_COMPAT,
     });
     const url = hook.byEvents ? `${hook.url.replace(/\/$/, '')}/${event.replace(/\./g, '-')}` : hook.url;
@@ -78,7 +80,7 @@ export class WebhookQueue {
         try {
           const r = await this.fetcher(job.url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'User-Agent': 'flx-openwa' },
+            headers: { 'Content-Type': 'application/json', 'User-Agent': this.server },
             body: job.body,
             signal: AbortSignal.timeout(30000),
           });

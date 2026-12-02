@@ -8,9 +8,9 @@ import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { App } from '../src/server.ts';
 import { Store, type Settings } from '../src/config.ts';
-import { OpenWa } from '../src/openwa.ts';
+import { OpenWaBackend } from '../src/openwa/backend.ts';
 import { WebhookQueue } from '../src/webhook.ts';
-import { parseMessageId, serializeKey, toChatId, toJid, toRecord } from '../src/convert.ts';
+import { parseMessageId, serializeKey, toChatId, toJid, toRecord } from '../src/openwa/convert.ts';
 
 /* ---------- fake OpenWA ---------- */
 
@@ -94,16 +94,17 @@ before(async () => {
   dir = mkdtempSync(join(tmpdir(), 'flxo-'));
   const settings: Settings = {
     port: 0,
+    backend: 'openwa',
     apiKey: KEY,
     dataDir: dir,
     publicUrl: '',
-    openwaUrl: `http://127.0.0.1:${(owaSrv.address() as AddressInfo).port}`,
-    openwaKey: 'owa-admin-key-0123456789',
+    upstreamUrl: `http://127.0.0.1:${(owaSrv.address() as AddressInfo).port}`,
+    upstreamKey: 'owa-admin-key-0123456789',
     selfUrl: 'http://bridge:3000',
     hookSecret: SECRET,
     maxMediaMb: 8,
   };
-  const app = new App({ settings, store: new Store(dir), hooks: new WebhookQueue({ retryMs: 1 }), owa: new OpenWa(settings.openwaUrl, settings.openwaKey) });
+  const app = new App({ settings, store: new Store(dir), hooks: new WebhookQueue({ retryMs: 1 }), backend: new OpenWaBackend(settings) });
   await app.boot();
   bridge = app.listen(0);
   await new Promise((ok) => bridge.once('listening', ok));

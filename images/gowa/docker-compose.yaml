@@ -1,0 +1,67 @@
+# GOWA + Flux WhatsApp bridge: a WhatsApp provider for FluxWP next to Evolution / Flux WPAPI / OpenWA.
+# GOWA = go-whatsapp-web-multidevice (MIT, whatsmeow): no browser, light, multi device.
+# https://github.com/FluxWP/docker-wordpress/tree/main/images/gowa
+#
+# Coolify: Projects > Add Resource > Docker Compose Empty > paste this file > Save > Deploy.
+#   Coolify generates the secrets below and a domain for the 'bridge' service (port 3000).
+#   The key for WordPress is SERVICE_PASSWORD_64_FLXGOWA (Coolify > this resource > Environment Variables).
+# Plain Docker: put the SERVICE_* values in a .env next to this file (openssl rand -hex 32 each,
+#   SERVICE_URL_BRIDGE_3000=https://wa3.example.com) and run `docker compose up -d`; publish port 3000
+#   behind your own TLS proxy.
+#
+# WordPress: Flux Mail > Connections > add "WhatsApp · GOWA": API address = the bridge's domain,
+#   API key = SERVICE_PASSWORD_64_FLXGOWA, instance = any name (e.g. main). Save, then Connect and scan the QR
+#   (WhatsApp > Linked devices) or use "link with phone number".
+#
+# GOWA itself publishes no port and runs without its dashboard and MCP endpoint.
+
+services:
+  gowa:
+    image: 'ghcr.io/aldinokemal/go-whatsapp-web-multidevice:v9.11.0'
+    restart: unless-stopped
+    command: ['rest']
+    volumes:
+      - 'gowa-storages:/app/storages'
+      - 'gowa-statics:/app/statics'
+    environment:
+      - TZ=${TZ:-Europe/Istanbul}
+      - APP_PORT=3000
+      - APP_OS=${GOWA_DEVICE_NAME:-FluxWP}
+      - APP_BASIC_AUTH=flux:$SERVICE_PASSWORD_64_GOWA
+      - APP_UI_ENABLED=false
+      - MCP_ENABLED=false
+      - WHATSAPP_WEBHOOK_SECRET=$SERVICE_PASSWORD_64_GOWAHOOK
+      # Incoming media is saved under /app/statics; the bridge reads it from there for the WordPress webhook.
+      - WHATSAPP_AUTO_DOWNLOAD_MEDIA=true
+      - WHATSAPP_AUTO_MARK_READ=false
+    healthcheck:
+      test: ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:3000/health']
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  bridge:
+    image: 'ghcr.io/fluxwp/wordpress:wa-bridge-node22'
+    restart: unless-stopped
+    volumes:
+      - 'bridge-data:/data'
+    environment:
+      - SERVICE_URL_BRIDGE_3000
+      - FLX_BRIDGE_BACKEND=gowa
+      - FLX_BRIDGE_PUBLIC_URL=$SERVICE_URL_BRIDGE
+      - FLX_BRIDGE_KEY=$SERVICE_PASSWORD_64_FLXGOWA
+      - GOWA_URL=http://gowa:3000
+      - GOWA_BASIC_AUTH=flux:$SERVICE_PASSWORD_64_GOWA
+      - GOWA_WEBHOOK_SECRET=$SERVICE_PASSWORD_64_GOWAHOOK
+      - FLX_BRIDGE_SELF_URL=http://bridge:3000
+    depends_on:
+      gowa:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  gowa-storages:
+  gowa-statics:
+  bridge-data:

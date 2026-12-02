@@ -10,7 +10,7 @@ WordPress ──Evolution v2──▶ bridge :3000 ──REST + X-API-Key──�
 WordPress ◀──Evolution webhooks── bridge ◀──signed webhooks (HMAC)── OpenWA
 ```
 
-- Images: `ghcr.io/rmyndharis/openwa:0.34` and `ghcr.io/fluxwp/wordpress:openwa-node22` (this folder).
+- Images: `ghcr.io/rmyndharis/openwa:0.34` and `ghcr.io/fluxwp/wordpress:openwa-node22` (the shared bridge in [`../wa-bridge`](../wa-bridge), same image as `wa-bridge-node22`).
 - The bridge has no runtime dependencies; Node 22 runs the TypeScript directly (`--experimental-strip-types`).
 - Data: OpenWA keeps sessions in SQLite (`openwa-data`); the bridge keeps instance names, tokens and the
   WordPress webhook in `bridge-data/config.json` (mode 0600).
@@ -61,7 +61,7 @@ default 16) are fetched by the bridge. Outgoing media: http(s) URL, data URL or 
 
 | Variable | Service | Meaning |
 | :-- | :-- | :-- |
-| `FLX_OPENWA_KEY` | bridge | Global API key WordPress uses (`apikey` header). Instance tokens also work for their own instance. |
+| `FLX_OPENWA_KEY` (or `FLX_BRIDGE_KEY`) | bridge | Global API key WordPress uses (`apikey` header). Instance tokens also work for their own instance. |
 | `OPENWA_URL`, `OPENWA_API_KEY` | bridge | OpenWA address and its `API_MASTER_KEY`. |
 | `OPENWA_WEBHOOK_SECRET` | bridge | HMAC secret of OpenWA → bridge webhooks (`X-OpenWA-Signature`). |
 | `FLX_OPENWA_SELF_URL` | bridge | Address OpenWA posts webhooks to (`http://bridge:3000`); its host must be in OpenWA's `SSRF_ALLOWED_HOSTS`. |
@@ -73,11 +73,6 @@ Health: `GET /healthz` (open). Bridge state per instance and webhook delivery: `
 
 ## Development
 
-```bash
-cd images/openwa
-npm ci
-npm run typecheck
-npm test          # fake OpenWA + fake WordPress, real bridge
-```
+The bridge code is shared with the GOWA stack: see [`images/wa-bridge`](../wa-bridge/README.md).
 
 Unofficial WhatsApp Web protocol: use a number you can afford to lose and avoid bulk messages.
