@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- New **OpenWA** stack (`images/openwa`): a second WhatsApp provider for FluxWP with no license key. [OpenWA](https://github.com/rmyndharis/OpenWA) 0.34 (MIT) plus the `flx-openwa` bridge (image `ghcr.io/fluxwp/wordpress:openwa-node22`) that speaks the Evolution API v2 subset FluxWP uses: instance, QR / pairing code, text, media, voice, reaction, edit, delete, status, read, typing, number check, chats and history import, groups and Evolution webhooks (OpenWA webhooks are HMAC-checked). Coolify compose in `images/openwa/docker-compose.yaml`; WordPress side is Flux Mail 1.27.0 **WhatsApp · OpenWA**. Typed (TypeScript, no runtime dependencies) and tested in the validate workflow.
 - QR scan service 1.1.2: the bare address (`/`) answers only a short note; status and counters are on `/healthz` alone.
 - QR scan service 1.1.1: a link that answers with a page (HTML/JSON, e.g. a CDN or firewall challenge in front of the site) is reported as a download error (502) with the content type, so the site falls back to uploading the file instead of getting an unreadable-file error.
 - QR scan service 1.1.0: reader settings per request (`opts` in the JSON body or the `X-Scan-Opts` header): frames per second, seconds, frame width, ZXing `tryHarder` / `tryRotate` / `tryInvert` / `tryDownscale` / `binarizer`, and stop at the first code. Values are clamped, the answer echoes the settings used and `/healthz` shows the defaults. Flux Qurban 0.7.2 sets them from its screen and its test window.
