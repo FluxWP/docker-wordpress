@@ -342,13 +342,16 @@ test('ack, revoke, edit, reaction and presence events', async () => {
   assert.equal(pres.data.presences['905301112233@s.whatsapp.net'].lastKnownPresence, 'recording');
 });
 
-test('device.logged_out → connection.update close', async () => {
+test('device.logged_out → connection.update close (401) + logout.instance', async () => {
   const n = wp.length;
   state = 'disconnected';
   await hook('device.logged_out', { code: 401, reason: 'logged out from another device' });
-  await waitWp(n + 1);
-  assert.equal(wp.at(-1)!.event, 'connection.update');
-  assert.equal(wp.at(-1)!.data.state, 'close');
+  await waitWp(n + 2);
+  const close = wp.slice(n).find((w) => w.event === 'connection.update')!;
+  assert.equal(close.data.state, 'close');
+  assert.equal(close.data.statusReason, 401);
+  assert.equal(wp.at(-1)!.event, 'logout.instance');
+  assert.equal(wp.at(-1)!.data.instance, 'main');
   state = 'logged_in';
   await api('GET', '/instance/connectionState/main');
 });
@@ -405,4 +408,13 @@ test('helpers', () => {
   const rec = toRecord({ id: 'V1', chat_id: '905301112233@s.whatsapp.net', audio: 'statics/media/1-ad9e37ac-c658-4fe5-8d25-ba4a3f4d58fd.ogg' }, 'main');
   assert.equal(rec.message.audioMessage?.ptt, true);
   assert.equal(rec.source, 'flx-gowa');
+});
+
+test('instance/delete → remove.instance', async () => {
+  const n = wp.length;
+  const r = await api('DELETE', '/instance/delete/main');
+  assert.equal(r.status, 200);
+  await waitWp(n + 1);
+  assert.equal(wp.at(-1)!.event, 'remove.instance');
+  assert.equal(wp.at(-1)!.data.instance, 'main');
 });

@@ -86,6 +86,8 @@ export interface WebhookEventMap {
   'connection.update': { instance: string; state: ConnectionState; statusReason?: number; wuid?: string; profileName?: string };
   'presence.update': { id: string; presences: Record<string, { lastKnownPresence: string; lastSeen?: number }> };
   'qrcode.updated': { qrcode: { instance: string; pairingCode: string | null; code: string; base64: string } };
+  'logout.instance': { instance: string; statusReason?: number };
+  'remove.instance': { instance: string };
 }
 export type WebhookEvent = keyof WebhookEventMap;
 
@@ -100,6 +102,8 @@ export const EVENTS = [
   'CONTACTS_UPSERT',
   'CONTACTS_UPDATE',
   'QRCODE_UPDATED',
+  'LOGOUT_INSTANCE',
+  'REMOVE_INSTANCE',
 ] as const;
 export type EventName = (typeof EVENTS)[number];
 

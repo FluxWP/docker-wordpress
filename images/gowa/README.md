@@ -39,7 +39,7 @@ as base64, groups, Evolution webhooks), plus:
 - **Presence**: typing / recording of contacts (`chat_presence`) and online / last seen of subscribed
   contacts arrive as `PRESENCE_UPDATE`.
 - **Contacts and locations** in incoming messages (single and multiple contacts, live location).
-- Logout, temporary ban and "cannot start new chats" from WhatsApp show as the instance's disconnection reason.
+- Logout, temporary ban and "cannot start new chats" from WhatsApp show as the instance's disconnection reason; a logout also sends `LOGOUT_INSTANCE` and `CONNECTION_UPDATE` with `statusReason` 401 (ban: 403).
 
 Incoming media: GOWA saves it and the bridge puts it in the webhook as base64 (up to 16 MB).
 Outgoing media: an http(s) URL GOWA can reach on the internet, a data URL or base64. Documents given as a URL

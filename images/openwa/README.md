@@ -42,7 +42,7 @@ Baileys (lighter, no browser).
 | Number check, profile picture | `/chat/whatsappNumbers`, `fetchProfilePictureUrl` | contacts |
 | Recent chat import, message history, media as base64 | `/chat/findChats`, `findMessages`, `getBase64FromMediaMessage` | chats, messages, media |
 | Groups and group details | `/group/fetchAllGroups`, `findGroupInfos` | groups |
-| Webhooks: `MESSAGES_UPSERT`, `SEND_MESSAGE`, `MESSAGES_UPDATE` (ack), `MESSAGES_DELETE`, `CONNECTION_UPDATE`, `QRCODE_UPDATED`, `PRESENCE_UPDATE` | `/webhook/set` | OpenWA webhook to the bridge |
+| Webhooks: `MESSAGES_UPSERT`, `SEND_MESSAGE`, `MESSAGES_UPDATE` (ack), `MESSAGES_DELETE`, `CONNECTION_UPDATE` (with `statusReason`), `QRCODE_UPDATED`, `LOGOUT_INSTANCE`, `REMOVE_INSTANCE`, `PRESENCE_UPDATE` | `/webhook/set` | OpenWA webhook to the bridge |
 
 Incoming media up to 8 MB comes inside OpenWA's webhook; bigger files (up to `FLX_OPENWA_MAX_MEDIA_MB`,
 default 16) are fetched by the bridge. Outgoing media: http(s) URL, data URL or base64.
