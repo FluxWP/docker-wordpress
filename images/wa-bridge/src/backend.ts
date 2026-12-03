@@ -121,4 +121,6 @@ export interface Backend {
   history(s: Session, id: string, chat: string, limit: number): Promise<EvoMessageRecord[]>;
   groups(s: Session, id: string, withParticipants: boolean): Promise<GroupRow[]>;
   group(s: Session, id: string, jid: string): Promise<GroupRow>;
+  /** Disappearing messages for a whole chat (seconds, 0 = off). Optional: a backend without it answers 501. */
+  disappearing?(s: Session, id: string, chat: string, seconds: number): Promise<void>;
 }

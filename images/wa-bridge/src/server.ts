@@ -468,6 +468,19 @@ export class App {
       return { presence };
     });
 
+    // Disappearing messages for a whole chat (FluxWP: staff chats). Same route as Flux WhatsApp API 0.2.0.
+    this.on('POST', '/chat/updateDisappearing/:instance', async (c) => {
+      const s = this.instanceOf(c);
+      const id = await s.need();
+      const chat = toEvoJid(String(c.body.number || ''));
+      const exp = Number(c.body.expiration ?? 0);
+      if (!chat) throw new HttpError(400, 'number required');
+      if (![0, 86400, 604800, 7776000].includes(exp)) throw new HttpError(400, 'expiration must be 0, 86400, 604800 or 7776000');
+      if (!b.disappearing) throw new HttpError(501, 'This WhatsApp server cannot set disappearing messages for a chat');
+      await b.disappearing(s, id, chat, exp);
+      return { number: chat, expiration: exp };
+    });
+
     this.on('POST', '/chat/fetchProfilePictureUrl/:instance', async (c) => {
       const s = this.instanceOf(c);
       const id = await s.need();

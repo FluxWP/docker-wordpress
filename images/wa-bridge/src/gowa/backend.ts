@@ -371,6 +371,10 @@ export class GowaBackend implements Backend {
     return { exists: !!r.is_on_whatsapp, jid: `${digits}@s.whatsapp.net` };
   }
 
+  async disappearing(_s: Session, id: string, chat: string, seconds: number): Promise<void> {
+    await this.api.disappearing(id, chat, seconds);
+  }
+
   async picture(_s: Session, id: string, jid: string): Promise<string | null> {
     return (await this.api.avatar(id, jid)).url || null;
   }

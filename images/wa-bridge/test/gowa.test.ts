@@ -84,6 +84,7 @@ function fakeGowa(): Server {
     if (path.startsWith('/message/') && path.endsWith('/download')) return json(200, { file_path: 'statics/media/1752404751-ad9e37ac-c658-4fe5-8d25-ba4a3f4d58fd-dekont.pdf' });
     if (path.startsWith('/message/')) return json(200, { message_id: path.split('/')[2], status: 'ok' });
     if (path === '/send/chat-presence') return json(200, null);
+    if (path.startsWith('/chat/') && path.endsWith('/disappearing')) return json(200, { chat_jid: decodeURIComponent(path.split('/')[2]), timer_seconds: call.body.timer_seconds });
     if (path === '/chats') return json(200, { data: [{ jid: '905301112233@s.whatsapp.net', name: 'Ayşe', last_message_time: '2026-12-02T10:00:00Z' }, { jid: '120363001@g.us', name: 'Gönüllüler', last_message_time: '2026-12-02T11:00:00Z' }] });
     if (path.startsWith('/chat/') && path.endsWith('/messages')) {
       return json(200, {
@@ -368,6 +369,14 @@ test('reaction, edit, delete and read reach the message routes with the chat', a
   assert.ok(last('/message/3EB0GOWA01/revoke'));
   await api('POST', '/chat/markMessageAsRead/main', { readMessages: [{ remoteJid: '905301112233@s.whatsapp.net', fromMe: false, id: 'IN1' }] });
   assert.ok(last('/message/IN1/read'));
+});
+
+test('updateDisappearing sets the chat timer; a bad value is refused', async () => {
+  const r = await api('POST', '/chat/updateDisappearing/main', { number: '905301112233', expiration: 86400 });
+  assert.equal(r.status, 201);
+  const c = last('/chat/905301112233%40s.whatsapp.net/disappearing');
+  assert.deepEqual(c.body, { timer_seconds: 86400 });
+  assert.equal((await api('POST', '/chat/updateDisappearing/main', { number: '905301112233', expiration: 3600 })).status, 400);
 });
 
 test('getBase64FromMediaMessage downloads through GOWA', async () => {
