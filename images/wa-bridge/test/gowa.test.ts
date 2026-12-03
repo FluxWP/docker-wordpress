@@ -11,6 +11,7 @@ import { Store, readSettings, type Settings } from '../src/config.ts';
 import { GowaBackend } from '../src/gowa/backend.ts';
 import { fileNameOf, toRecord } from '../src/gowa/convert.ts';
 import { WebhookQueue } from '../src/webhook.ts';
+import { oggSeconds, sniffAudio } from '../src/audio.ts';
 
 /* ---------- fake GOWA ---------- */
 
@@ -272,10 +273,35 @@ test('sendMedia: image URL goes as image_url, base64 document is uploaded with i
   c = last('/send/file');
   assert.equal(c.files.file.name, 'makbuz.pdf');
   assert.equal(c.files.file.type, 'application/pdf');
-  await api('POST', '/message/sendWhatsAppAudio/main', { number: '905301112233', audio: 'data:audio/ogg;base64,' + Buffer.from('OGGDATA').toString('base64') });
+  const ogg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(60)]);
+  await api('POST', '/message/sendWhatsAppAudio/main', { number: '905301112233', audio: 'data:audio/ogg;base64,' + ogg.toString('base64') });
   c = last('/send/audio');
   assert.equal(c.form.ptt, 'true');
   assert.equal(c.files.audio.type, 'audio/ogg');
+  // Flux Mail sends the bare base64 (no data: prefix, no type): the type must come from the bytes, not octet-stream.
+  const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(40)]);
+  await api('POST', '/message/sendWhatsAppAudio/main', { number: '905301112233', audio: mp3.toString('base64') });
+  c = last('/send/audio');
+  assert.equal(c.files.audio.type, 'audio/mpeg');
+  assert.equal(c.files.audio.name, 'audio.mp3');
+  // WebM (browser recording) is not on GOWA's list: a clear 415 instead of GOWA's 400.
+  const webm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(40)]);
+  const bad = await api('POST', '/message/sendWhatsAppAudio/main', { number: '905301112233', audio: webm.toString('base64') });
+  assert.equal(bad.status, 415);
+});
+
+test('audio helpers: Ogg Opus length from the last page, type sniffing', () => {
+  const head = Buffer.alloc(64);
+  head.write('OggS', 0, 'latin1');
+  head.write('OpusHead', 28, 'latin1');
+  head.writeUInt16LE(312, 38); // pre-skip
+  const last = Buffer.alloc(30);
+  last.write('OggS', 0, 'latin1');
+  last.writeBigUInt64LE(BigInt(312 + 48000 * 75), 6); // 75 s
+  assert.equal(oggSeconds(Buffer.concat([head, last])), 75);
+  assert.equal(oggSeconds(Buffer.from('not ogg at all, just text bytes')), 0);
+  assert.equal(sniffAudio(Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVE'), Buffer.alloc(8)]))?.mime, 'audio/wav');
+  assert.equal(sniffAudio(Buffer.alloc(20)), null);
 });
 
 test('incoming text with reply and mentions → extendedTextMessage', async () => {

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { timingSafeEqual, createHash } from 'node:crypto';
 import type { WebhookConfig } from './contract.ts';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 /** Evolution API version FluxWP checks against. */
 export const EVOLUTION_COMPAT = '2.3.0';
 

@@ -4,6 +4,7 @@ import type { ConnectionState, EvoMessageRecord, GroupRow, MessageKey, SendStatu
 import { HttpError } from '../contract.ts';
 import { safeEqual, type Settings } from '../config.ts';
 import { extOf, jidUser, mimeOf, sameUser, toEvoJid, unixSeconds } from '../convert.ts';
+import { oggSeconds, sniffAudio } from '../audio.ts';
 import type { Backend, ChatRow, InboundEvent, MediaIn, MediaOut, QuotedKey, SentRef } from '../backend.ts';
 import type { Session } from '../session.ts';
 import { Gowa, type GowaDevice, type GowaFile, type GowaGroup, type GowaWebhookBody } from './client.ts';
@@ -282,21 +283,31 @@ export class GowaBackend implements Backend {
   private async onMessage(s: Session, p: GowaMessagePayload): Promise<void> {
     if (!p?.id || !p.chat_id || p.chat_id === 'status@broadcast' || p.chat_id.endsWith('@newsletter') || p.chat_id.endsWith('@broadcast')) return;
     let b64 = '';
+    let seconds = 0;
     const media = mediaOf(p);
-    if (media?.path && s.wantsBase64()) {
+    // Voice notes are always read: GOWA does not report their length and the assistant limits it.
+    if (media?.path && (s.wantsBase64() || media.field === 'audio')) {
       const buf = await this.api.file(media.path, Math.min(MAX_WEBHOOK_MEDIA, this.settings.maxMediaMb * 1024 * 1024)).catch(() => null);
-      if (buf) b64 = buf.toString('base64');
+      if (buf) {
+        if (s.wantsBase64()) b64 = buf.toString('base64');
+        if (media.field === 'audio') seconds = oggSeconds(buf);
+      }
     }
-    s.emit('messages.upsert', toRecord(p, s.name, b64));
+    const rec = toRecord(p, s.name, b64);
+    if (seconds && rec.message.audioMessage) rec.message.audioMessage.seconds = seconds;
+    s.emit('messages.upsert', rec);
   }
 
   /* ---------- messages ---------- */
 
   /** Evolution media → what /send/* takes. GOWA fetches public URLs itself; documents are fetched here to keep their name. */
-  private async file(m: MediaIn, fileName?: string, needBytes = false): Promise<GowaFile> {
-    if (m.base64) return { data: Buffer.from(m.base64, 'base64'), mimetype: m.mimetype, fileName: fileName || `file.${extOf(m.mimetype || '')}` };
+  private async file(m: MediaIn, fileName?: string, needBytes = false, audio = false): Promise<GowaFile> {
+    if (m.base64) {
+      const data = Buffer.from(m.base64, 'base64');
+      return audio ? this.audioFile(data) : { data, mimetype: m.mimetype, fileName: fileName || `file.${extOf(m.mimetype || '')}` };
+    }
     if (!m.url) throw new HttpError(400, 'media required');
-    if (!needBytes) return { url: m.url, mimetype: m.mimetype, fileName };
+    if (!needBytes && !audio) return { url: m.url, mimetype: m.mimetype, fileName };
     let r: Response;
     try {
       r = await fetch(m.url, { signal: AbortSignal.timeout(120000), redirect: 'follow' });
@@ -308,9 +319,17 @@ export class GowaBackend implements Backend {
     if (Number(r.headers.get('content-length') || 0) > max) throw new HttpError(413, 'Media too large');
     const data = Buffer.from(await r.arrayBuffer());
     if (data.length > max) throw new HttpError(413, 'Media too large');
+    if (audio) return this.audioFile(data);
     const fromUrl = decodeURIComponent(new URL(m.url).pathname.split('/').pop() || '');
     const mimetype = m.mimetype || String(r.headers.get('content-type') || '').split(';')[0] || mimeOf(fromUrl) || undefined;
     return { data, mimetype, fileName: fileName || fromUrl || `file.${extOf(mimetype || '')}` };
+  }
+
+  /** GOWA checks the audio type against a list, so send the real type of the bytes (never octet-stream or "; codecs=opus"). */
+  private audioFile(data: Buffer): GowaFile {
+    const k = sniffAudio(data);
+    if (!k) throw new HttpError(415, 'Unsupported audio format: send ogg (opus), mp3, m4a, aac, wav, amr or flac');
+    return { data, mimetype: k.mime, fileName: `audio.${k.ext}` };
   }
 
   async sendText(_s: Session, id: string, o: { chat: string; text: string; mentions: string[]; linkPreview: boolean; quoted?: QuotedKey }): Promise<SentRef> {
@@ -329,7 +348,7 @@ export class GowaBackend implements Backend {
     o: { chat: string; type: 'image' | 'video' | 'audio' | 'document'; media: MediaIn; caption?: string; fileName?: string; ptt?: boolean; quoted?: QuotedKey },
   ): Promise<SentRef> {
     const kind = o.type === 'document' ? 'file' : o.type;
-    const file = await this.file(o.media, o.fileName, o.type === 'document');
+    const file = await this.file(o.media, o.fileName, o.type === 'document', o.type === 'audio');
     const r = await this.api.sendFile(id, kind, { phone: o.chat, file, caption: o.caption, ptt: o.ptt, reply_message_id: o.quoted?.id || undefined });
     return { id: r.message_id };
   }
@@ -339,7 +358,7 @@ export class GowaBackend implements Backend {
     if (b.type === 'text') return (await this.api.sendText(id, { phone, message: String(b.content || '') })).message_id;
     if (!media) throw new HttpError(400, 'content required');
     const kind = b.type === 'image' ? 'image' : b.type === 'video' ? 'video' : 'audio';
-    return (await this.api.sendFile(id, kind, { phone, file: await this.file(media), caption: b.caption })).message_id;
+    return (await this.api.sendFile(id, kind, { phone, file: await this.file(media, undefined, false, kind === 'audio'), caption: b.caption })).message_id;
   }
 
   async react(_s: Session, id: string, key: MessageKey, emoji: string): Promise<void> {
