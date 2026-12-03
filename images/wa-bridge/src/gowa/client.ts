@@ -246,5 +246,7 @@ export class Gowa {
   check = (id: string, phone: string) => this.req<{ is_on_whatsapp: boolean }>('GET', `/user/check?phone=${encodeURIComponent(phone)}`, { device: id });
   avatar = (id: string, phone: string) => this.req<{ url?: string }>('GET', `/user/avatar?phone=${encodeURIComponent(phone)}&is_preview=false`, { device: id });
   myGroups = (id: string) => this.req<{ data: GowaGroup[] }>('GET', '/user/my/groups', { device: id, timeoutMs: 120000 });
+  disappearing = (id: string, chat: string, seconds: number) =>
+    this.req<unknown>('POST', `/chat/${encodeURIComponent(chat)}/disappearing`, { device: id, json: { timer_seconds: seconds } });
   groupInfo = (id: string, gid: string) => this.req<GowaGroup>('GET', `/group/info?group_id=${encodeURIComponent(gid)}`, { device: id });
 }
