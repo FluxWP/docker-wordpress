@@ -1,6 +1,6 @@
 {
   "name": "flx-wa-bridge",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "Evolution API v2 compatible bridge in front of OpenWA or GOWA, for FluxWP",
   "private": true,
   "type": "module",

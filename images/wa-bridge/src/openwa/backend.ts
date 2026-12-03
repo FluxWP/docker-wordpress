@@ -6,6 +6,7 @@ import { safeEqual, type Settings } from '../config.ts';
 import type { Backend, ChatRow, InboundEvent, MediaIn, MediaOut, QuotedKey, SentRef } from '../backend.ts';
 import type { Session } from '../session.ts';
 import { OpenWa, type OwaGroupInfo, type OwaMediaInput, type OwaMessage, type OwaSession, type OwaWebhookBody, type SessionStatus } from './client.ts';
+import { oggSeconds } from '../audio.ts';
 import { MEDIA_TYPES, evoStatus, keyOf, parseMessageId, serializeKey, toChatId, toJid, toRecord } from './convert.ts';
 
 /*
@@ -269,15 +270,22 @@ export class OpenWaBackend implements Backend {
       return;
     }
     let b64 = '';
-    if (s.wantsBase64() && MEDIA_TYPES.has(String(m.type))) {
-      if (m.media?.data) b64 = m.media.data.replace(/^data:[^,]*,/, '');
+    let seconds = 0;
+    const isAudio = m.type === 'audio' || m.type === 'voice';
+    if ((s.wantsBase64() && MEDIA_TYPES.has(String(m.type))) || isAudio) {
+      let buf: Buffer | null = null;
+      if (m.media?.data) buf = Buffer.from(m.media.data.replace(/^data:[^,]*,/, ''), 'base64');
       else if (!m.media?.sizeBytes || m.media.sizeBytes <= MAX_WEBHOOK_MEDIA) {
         const id = s.conf.sessionId;
-        const buf = id ? await this.owa.media(id, m.chatId, String(m.id)).catch(() => null) : null;
-        if (buf) b64 = buf.toString('base64');
+        buf = id ? await this.owa.media(id, m.chatId, String(m.id)).catch(() => null) : null;
+      }
+      if (buf) {
+        if (s.wantsBase64()) b64 = buf.toString('base64');
+        if (isAudio) seconds = oggSeconds(buf); // OpenWA does not report the length of a voice note
       }
     }
     const rec = toRecord(m, s.name, b64);
+    if (seconds && rec.message.audioMessage) rec.message.audioMessage.seconds = seconds;
     s.emit(s.takeSent(rec.key.id) ? 'send.message' : 'messages.upsert', rec);
   }
 
