@@ -118,6 +118,9 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-config.php)" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-content/debug.log)" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-content/wp-snapshots/flx-backup/x.zip)" = 403
+          for private in uploads/flxb-dekont/2026/01/test.pdf uploads/sites/2/flxcm-dekont/test.jpg uploads/flx-uploads/tmp/test.png flx-files-0123456789ab/test.mp4; do
+            test "$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080/wp-content/$private")" = 403
+          done
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-admin/install.php)" = 403
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/wp-admin/setup-config.php)" = 403
           docker compose exec -T wordpress php -r 'exit(ini_get("session.upload_progress.enabled") ? 1 : 0);'
